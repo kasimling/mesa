@@ -603,6 +603,34 @@ panvk_pre_gs_variant(const struct panvk_shader *shader)
    return &shader->variants[PANVK_GS_VARIANT_PRE];
 }
 
+static const struct panvk_shader_variant *
+panvk_main_gs_variant(const struct panvk_shader *shader)
+{
+   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
+   return &shader->variants[PANVK_GS_VARIANT_MAIN];
+}
+
+const static struct panvk_shader_variant *
+panvk_count_gs_variant(const struct panvk_shader *shader)
+{
+   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
+   return &shader->variants[PANVK_GS_VARIANT_COUNT];
+}
+
+const static struct panvk_shader_variant *
+panvk_rast_gs_variant(const struct panvk_shader *shader)
+{
+   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
+   return &shader->variants[PANVK_GS_VARIANT_RAST];
+}
+
+static const struct panvk_shader_variant *
+panvk_pre_gs_variant(const struct panvk_shader *shader)
+{
+   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
+   return &shader->variants[PANVK_GS_VARIANT_PRE];
+}
+
 static inline uint64_t
 panvk_shader_variant_get_dev_addr(const struct panvk_shader_variant *shader)
 {
