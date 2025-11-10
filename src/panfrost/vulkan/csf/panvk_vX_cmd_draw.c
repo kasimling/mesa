@@ -140,7 +140,8 @@ generate_fn_set_fbds_provoking_vertex(struct panvk_device *dev,
          unsigned offset = 11 * 4;
          cs_load32_to(&b, scratch_reg, fbd_addr, offset);
          cs_flush_loads(&b);
-         cs_add_imm32(&b, scratch_reg, scratch_reg, -(1 << 14));
+         cs_add_imm32(&b, scratch_reg, scratch_reg, -(1
+                                                      << 14));
          cs_store32(&b, scratch_reg, fbd_addr, offset);
          cs_flush_stores(&b);
 
