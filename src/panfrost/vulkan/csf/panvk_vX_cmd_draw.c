@@ -3941,7 +3941,8 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
       return;
 
    /* Needs to be done before get_fs() is called because it depends on
-    * fs.required being initialized. */
+    * fs.required being initialized.
+    */
    cmdbuf->state.gfx.fs.required =
       fs_required(&cmdbuf->state.gfx, &cmdbuf->vk.dynamic_graphics_state);
 
