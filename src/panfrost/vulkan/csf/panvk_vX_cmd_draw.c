@@ -928,6 +928,26 @@ prepare_poly(struct panvk_cmd_buffer *cmdbuf,
       }
    }
 
+   if (gsi->count_words) {
+      gp->count_buffer_stride = gsi->count_words * sizeof(uint32_t);
+
+      size_t count_buffer_size = 0;
+
+      if (!gsi->prefix_sum)
+         count_buffer_size = gp->count_buffer_stride;
+      else if (!indirect_draw)
+         count_buffer_size = gp->input_primitives * gp->count_buffer_stride;
+      /* For prefix summing indirect draws, the buffer is dynamically
+       * allocated */
+
+      /* TODO: hk zeros this at record time, but afaict the value will always
+       * be overwritten by the count shader regardless. If it *doesn't* get
+       * overwritten by the count shader then hk probably has a bug with
+       * command buffer resubmission there. */
+      gp->count_buffer = panvk_cmd_alloc_dev_mem(cmdbuf, desc,
+                                                 count_buffer_size, 4).gpu;
+   }
+
    struct pan_ptr gp_mem =
       panvk_cmd_upload_dev_mem(cmdbuf, desc, gp, sizeof(*gp), 8);
    if (!gp_mem.gpu)
@@ -3458,6 +3478,7 @@ static struct panvk_draw_info
 launch_gs(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
 {
    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+   struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
    const struct panvk_shader_variant *vs =
       panvk_sw_vs_variant(cmdbuf->state.gfx.vs.shader);
    const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
@@ -3488,6 +3509,12 @@ launch_gs(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
       dispatches_left++;
    if (vs->bin_size)
       dispatches_left++;
+   if (gsi->count_words)
+      dispatches_left++;
+   if (gsi->count_words && gsi->prefix_sum)
+      dispatches_left++;
+   if (pre && cmdbuf->state.gfx.xfb.active)
+      dispatches_left++;
    if (main->bin_size)
       dispatches_left++;
 
@@ -3515,7 +3542,6 @@ launch_gs(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
 
       enum panlib_barrier barrier = dispatches_left > 0 ?
          PANLIB_BARRIER_CSF_WAIT : PANLIB_BARRIER_CSF_SYNC;
-      struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
       panlib_gs_setup_indirect_struct(&ctx, panlib_1d(1), barrier, setup);
    }
 
@@ -3545,28 +3571,57 @@ launch_gs(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
       launch_gfx_cs(cmdbuf, vs, &cmdbuf->state.gfx.vs.desc, 0, &vs_disp);
    }
 
+   struct panvk_dispatch_info gs_disp;
+   if (is_indirect) {
+      gs_disp = (struct panvk_dispatch_info) {
+         .indirect.buffer_dev_addr = cmdbuf->state.gfx.poly.gp_addr +
+            offsetof(struct poly_geometry_params, grid),
+      };
+   } else {
+      assert(gp->grid[2] == 1);
+      gs_disp = (struct panvk_dispatch_info) {
+         .direct.wg_count = {
+            .x = gp->grid[0],
+            .y = gp->grid[1],
+            .z = gp->grid[2],
+         },
+      };
+   };
+
+   if (gsi->count_words) {
+      dispatches_left--;
+      gs_disp.barrier = dispatches_left > 0 ? PANVK_CSF_BARRIER_WAIT
+                                            : PANVK_CSF_BARRIER_SYNC;
+      launch_gfx_cs(cmdbuf, count, &cmdbuf->state.gfx.gs.desc, 0, &gs_disp);
+   }
+
+   /* TODO: is the prefix_sum part of this condition redundant? */
+   if (gsi->count_words && gsi->prefix_sum) {
+      dispatches_left--;
+      enum panlib_barrier barrier = dispatches_left > 0 ?
+         PANLIB_BARRIER_CSF_WAIT : PANLIB_BARRIER_CSF_SYNC;
+      panlib_prefix_sum_geom(&ctx, panlib_1d(gsi->count_words),
+                             barrier, cmdbuf->state.gfx.poly.gp_addr);
+   }
+
+   if (pre && cmdbuf->state.gfx.xfb.active) {
+      dispatches_left--;
+      struct panvk_dispatch_info single_disp = {
+         .direct.wg_count = {
+            .x = 1,
+            .y = 1,
+            .z = 1,
+         },
+         .barrier = dispatches_left > 0 ? PANVK_CSF_BARRIER_WAIT
+                                        : PANVK_CSF_BARRIER_SYNC,
+      };
+      launch_gfx_cs(cmdbuf, pre, &cmdbuf->state.gfx.gs.desc, 0, &single_disp);
+   }
+
    if (main->bin_size) {
       dispatches_left--;
-      struct panvk_dispatch_info gs_disp;
-      if (is_indirect) {
-         gs_disp = (struct panvk_dispatch_info) {
-            .indirect.buffer_dev_addr = cmdbuf->state.gfx.poly.gp_addr +
-               offsetof(struct poly_geometry_params, grid),
-            .barrier = dispatches_left > 0 ? PANVK_CSF_BARRIER_WAIT
-                                           : PANVK_CSF_BARRIER_SYNC,
-         };
-      } else {
-         assert(gp->grid[2] == 1);
-         gs_disp = (struct panvk_dispatch_info) {
-            .direct.wg_count = {
-               .x = gp->grid[0],
-               .y = gp->grid[1],
-               .z = gp->grid[2],
-            },
-            .barrier = dispatches_left > 0 ? PANVK_CSF_BARRIER_WAIT
-                                           : PANVK_CSF_BARRIER_SYNC,
-         };
-      };
+      gs_disp.barrier = dispatches_left > 0 ? PANVK_CSF_BARRIER_WAIT
+                                            : PANVK_CSF_BARRIER_SYNC;
       launch_gfx_cs(cmdbuf, main, &cmdbuf->state.gfx.gs.desc, 0, &gs_disp);
    }
 
