@@ -901,6 +901,18 @@ prepare_poly(struct panvk_cmd_buffer *cmdbuf,
       gp->output_index_buffer = gs_index_buffer.gpu;
    }
 
+   /* TODO: queries */
+   for (unsigned i = 0; i < ARRAY_SIZE(gp->prims_generated_counter); i++) {
+      gp->prims_generated_counter[i] = PAN_SHADER_OOB_ADDRESS;
+      gp->xfb_prims_generated_counter[i] = PAN_SHADER_OOB_ADDRESS;
+   }
+
+   /* these queries are only used for gallium */
+   gp->xfb_any_overflow = PAN_SHADER_OOB_ADDRESS;
+   for (unsigned i = 0; i < MAX_XFB_BUFFERS; i++) {
+      gp->xfb_overflow[i] = PAN_SHADER_OOB_ADDRESS;
+   }
+
    if (cmdbuf->state.gfx.xfb.active) {
       for (unsigned i = 0; i < MAX_XFB_BUFFERS; i++) {
          gp->xfb_base_original[i] = cmdbuf->state.gfx.xfb.buffers[i].addr;
