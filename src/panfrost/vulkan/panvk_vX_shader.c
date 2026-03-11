@@ -1453,8 +1453,13 @@ panvk_shader_upload(struct panvk_device *dev,
 }
 
 static void
-panvk_shader_variant_destroy(struct panvk_shader_variant *shader)
+panvk_shader_variant_destroy(struct panvk_device *dev,
+                             struct panvk_shader_variant *shader)
 {
+   if (shader->bin_ptr && shader->info.stage == MESA_SHADER_FRAGMENT)
+      panvk_linked_shader_cache_invalidate(&dev->linked_shader_cache,
+                                           shader->bin_ptr);
+
    free((void *)shader->asm_str);
    ralloc_free((void *)shader->nir_str);
 
@@ -1490,12 +1495,12 @@ static void
 panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
                      const VkAllocationCallbacks *pAllocator)
 {
+   struct panvk_device *dev = to_panvk_device(vk_dev);
    struct panvk_shader *shader =
       container_of(vk_shader, struct panvk_shader, vk);
 
-   panvk_shader_foreach_variant(shader, variant) {
-      panvk_shader_variant_destroy(variant);
-   }
+   panvk_shader_foreach_variant(shader, variant)
+      panvk_shader_variant_destroy(dev, variant);
 
 #if PAN_ARCH < 9
    panvk_pool_free_mem(&shader->desc_info.others.map);

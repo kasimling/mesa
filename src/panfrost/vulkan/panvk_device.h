@@ -14,6 +14,7 @@
 
 #include "panvk_blend.h"
 #include "panvk_instance.h"
+#include "panvk_linked_shader_cache.h"
 #include "panvk_macros.h"
 #include "panvk_mempool.h"
 #include "panvk_physical_device.h"
@@ -95,6 +96,7 @@ struct panvk_device {
    struct vk_device_dispatch_table cmd_dispatch;
 
    struct panvk_precomp_cache *precomp_cache;
+   struct panvk_linked_shader_cache linked_shader_cache;
 
    struct {
       struct u_trace_context utctx;
