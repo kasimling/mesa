@@ -36,6 +36,7 @@ struct pan_compile_inputs {
    unsigned arch;
    const struct pan_model *model;
    bool is_blend, is_blit;
+   bool skip_atest;
    bool no_idvs;
    uint32_t view_mask;
 
