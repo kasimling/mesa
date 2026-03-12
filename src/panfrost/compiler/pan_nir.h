@@ -346,4 +346,6 @@ bool pan_nir_opt_push_ubo(nir_shader *nir,
 
 bool pan_nir_lower_subgroups(nir_shader *nir, unsigned arch);
 
+nir_def *pan_nir_get_pos_w(nir_builder *b, nir_shader *shader);
+
 #endif /* __PAN_NIR_H__ */

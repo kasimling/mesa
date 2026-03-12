@@ -121,13 +121,13 @@ move_output_stores_after(nir_instr *after)
    }
 }
 
-bool
-pan_nir_lower_noperspective_vs(nir_shader *shader)
+nir_def *
+pan_nir_get_pos_w(nir_builder *b, nir_shader *shader)
 {
    assert(shader->info.stage == MESA_SHADER_VERTEX);
 
    if (!(shader->info.outputs_written & VARYING_BIT_POS))
-      return false;
+      return NULL;
 
    nir_function_impl *impl = nir_shader_get_entrypoint(shader);
 
@@ -136,16 +136,29 @@ pan_nir_lower_noperspective_vs(nir_shader *shader)
    bool has_pos_w =
       pos_store && !!(nir_intrinsic_write_mask(pos_store) & BITFIELD_BIT(3));
    if (!has_pos_w)
-      return false;
+      return NULL;
 
-   nir_builder b = nir_builder_at(nir_after_instr(&pos_store->instr));
+   *b = nir_builder_at(nir_after_instr(&pos_store->instr));
 
    /* This is after nir_lower_viewport_transform, so stored W is 1/W */
-   nir_def *pos_w_recip = nir_channel(&b, pos_store->src[0].ssa, 3);
-   nir_def *pos_w = nir_frcp(&b, pos_w_recip);
+   nir_def *pos_w_recip = nir_channel(b, pos_store->src[0].ssa, 3);
+   nir_def *pos_w = nir_frcp(b, pos_w_recip);
 
    /* Reorder stores to ensure pos_w def is available */
    move_output_stores_after(nir_def_instr(pos_w));
+
+   return pos_w;
+}
+
+bool
+pan_nir_lower_noperspective_vs(nir_shader *shader)
+{
+   assert(shader->info.stage == MESA_SHADER_VERTEX);
+
+   nir_builder b;
+   nir_def *pos_w = pan_nir_get_pos_w(&b, shader);
+   if (!pos_w)
+      return false;
 
    nir_def *noperspective_outputs = nir_load_noperspective_varyings_pan(&b);
    struct lower_noperspective_vs_state state = {
