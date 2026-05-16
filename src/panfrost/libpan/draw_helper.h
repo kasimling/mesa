@@ -16,6 +16,11 @@
  */
 #define PANLIB_EXPAND_TRIS_LINE_MODE_POINT 0
 #define PANLIB_EXPAND_TRIS_LINE_MODE_LINE  1
+
+/* src_index_log2 carries u8/u16/u32 as 0/1/2; 3 is the sentinel "no
+ * source index buffer, synthesize the index from the element id".
+ */
+#define PANLIB_EXPAND_TRIS_LOG2_NONINDEXED 3
 #endif
 
 #if (PAN_ARCH == 6 || PAN_ARCH == 7)

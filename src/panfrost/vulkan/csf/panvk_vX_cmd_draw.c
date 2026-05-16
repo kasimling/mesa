@@ -3573,7 +3573,7 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
       return VK_SUCCESS;
    }
 
-   assert(draw->index.index_size && !draw->indirect.buffer_dev_addr);
+   assert(!draw->indirect.buffer_dev_addr);
 
    const uint32_t tri_count =
       u_decomposed_prims_for_vertices(prim, draw->vertex.count);
@@ -3591,19 +3591,21 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
 
    struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
 
+   const bool indexed = draw->index.index_size != 0;
    struct panlib_expand_tris_args args = {
-      .src_indices = cmdbuf->state.gfx.ib.dev_addr +
-                     draw->index.offset * draw->index.index_size,
+      .src_indices = indexed ? cmdbuf->state.gfx.ib.dev_addr + draw->index.offset * draw->index.index_size
+                             : 0,
       .dst_indices = dst.gpu,
       .src_first_index = 0,
       .src_index_count = draw->vertex.count,
       .src_index_buffer_size_el =
-         cmdbuf->state.gfx.ib.size / draw->index.index_size,
+         indexed ? cmdbuf->state.gfx.ib.size / draw->index.index_size : 0,
    };
 
    panlib_expand_tris_struct(
       &precomp_ctx, panlib_1d(tri_count), PANLIB_BARRIER_CSF_WAIT, args,
-      util_logbase2(draw->index.size),
+      indexed ? util_logbase2(draw->index.index_size)
+              : PANLIB_EXPAND_TRIS_LOG2_NONINDEXED,
       vk_topology_to_mesa(ia->primitive_topology),
       rs->polygon_mode == VK_POLYGON_MODE_LINE
          ? PANLIB_EXPAND_TRIS_LINE_MODE_LINE

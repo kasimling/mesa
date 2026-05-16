@@ -75,6 +75,9 @@ static inline uint32_t
 panlib_read_index_u32(uint64_t src, uint32_t size_el, uint32_t el,
                       uint32_t log2_sz)
 {
+   if (log2_sz == PANLIB_EXPAND_TRIS_LOG2_NONINDEXED)
+      return el;
+
    return poly_load_index((uintptr_t) src, size_el, el, 1u << log2_sz);
 }
 
