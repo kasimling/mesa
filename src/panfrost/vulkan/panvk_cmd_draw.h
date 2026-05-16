@@ -513,6 +513,18 @@ panvk_per_arch(cmd_init_render_state)(struct panvk_cmd_buffer *cmdbuf,
 
 void panvk_per_arch(cmd_select_tile_size)(struct panvk_cmd_buffer *cmdbuf);
 
+#if PAN_ARCH >= 10
+/* dst_draw_mode != MALI_DRAW_MODE_NONE marks this draw as needing a
+ * polygon_mode override; dst_ib != 0 means there is a kernel-expanded
+ * index buffer to bind.
+ */
+struct panvk_polygon_mode_expansion {
+   enum mali_draw_mode dst_draw_mode;
+   uint64_t dst_ib;
+   uint32_t dst_index_count;
+};
+#endif
+
 struct panvk_draw_info {
    struct {
       uint64_t buffer_dev_addr;
@@ -552,6 +564,10 @@ struct panvk_draw_info {
 
 #if PAN_ARCH < 9
    uint32_t layer_id;
+#endif
+
+#if PAN_ARCH >= 10
+   struct panvk_polygon_mode_expansion polygon_mode_expansion;
 #endif
 };
 

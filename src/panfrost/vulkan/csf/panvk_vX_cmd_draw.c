@@ -37,6 +37,7 @@
 #include "panvk_shader.h"
 #include "panvk_tracepoints.h"
 
+#include "draw_helper.h"
 #include "pan_desc.h"
 #include "pan_earlyzs.h"
 #include "pan_encoder.h"
@@ -3286,7 +3287,9 @@ set_tiler_idvs_flags(struct cs_builder *b, struct panvk_cmd_buffer *cmdbuf,
 
    if (dirty) {
       pan_pack(&tiler_idvs_flags, PRIMITIVE_FLAGS, cfg) {
-         cfg.draw_mode = translate_prim(cmdbuf->state.gfx.idvs.prim);
+         cfg.draw_mode = draw->polygon_mode_expansion.dst_draw_mode
+            ? draw->polygon_mode_expansion.dst_draw_mode
+            : translate_prim(cmdbuf->state.gfx.idvs.prim);
          cfg.primitive_index_enable = fs_reads_prim_id;
          cfg.primitive_index_override = writes_prim_id && fs_reads_prim_id;
 
@@ -3333,7 +3336,9 @@ get_tiler_flags_override(const struct panvk_draw_info *draw)
    /* Pack with nodefaults so only explicitly set override fields affect the
     * previously set register values */
    pan_pack_nodefaults(&flags_override, PRIMITIVE_FLAGS, cfg) {
-      cfg.index_type = index_size_to_index_type(draw->index.index_size);
+      cfg.index_type = draw->polygon_mode_expansion.dst_ib
+         ? MALI_INDEX_TYPE_UINT32
+         : index_size_to_index_type(draw->index.index_size);
    };
 
    return flags_override;
@@ -3540,6 +3545,77 @@ update_prims_generated_query(struct panvk_cmd_buffer *cmdbuf,
       cs_store32(b, value, addr, 0);
       cs_flush_stores(b);
    }
+}
+
+static VkResult
+prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
+                               struct panvk_draw_info *draw)
+{
+   const struct vk_dynamic_graphics_state *dyns = &cmdbuf->vk.dynamic_graphics_state;
+   const struct vk_rasterization_state *rs = &dyns->rs;
+   const struct vk_input_assembly_state *ia = &dyns->ia;
+
+   if (rs->polygon_mode == VK_POLYGON_MODE_FILL)
+      return VK_SUCCESS;
+
+   const enum mesa_prim prim = vk_topology_to_mesa(ia->primitive_topology);
+   if (prim != MESA_PRIM_TRIANGLES &&
+       prim != MESA_PRIM_TRIANGLE_STRIP &&
+       prim != MESA_PRIM_TRIANGLE_FAN)
+      return VK_SUCCESS;
+
+   assert(!ia->primitive_restart_enable &&
+          "primitiveRestartEnable + polygon_mode != FILL not supported");
+
+   if (rs->polygon_mode == VK_POLYGON_MODE_POINT &&
+       prim == MESA_PRIM_TRIANGLES) {
+      draw->polygon_mode_expansion.dst_draw_mode = MALI_DRAW_MODE_POINTS;
+      return VK_SUCCESS;
+   }
+
+   assert(draw->index.index_size && !draw->indirect.buffer_dev_addr);
+
+   const uint32_t tri_count =
+      u_decomposed_prims_for_vertices(prim, draw->vertex.count);
+   const uint32_t out_verts_per_tri =
+      rs->polygon_mode == VK_POLYGON_MODE_LINE ? 6 : 3;
+   const uint32_t dst_count = tri_count * out_verts_per_tri;
+
+   if (dst_count == 0)
+      return VK_SUCCESS;
+
+   const uint32_t dst_bytes = dst_count * sizeof(uint32_t);
+   struct pan_ptr dst = panvk_cmd_alloc_dev_mem(cmdbuf, desc, dst_bytes, 4);
+   if (!dst.gpu)
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+   struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+
+   struct panlib_expand_tris_args args = {
+      .src_indices = cmdbuf->state.gfx.ib.dev_addr +
+                     draw->index.offset * draw->index.index_size,
+      .dst_indices = dst.gpu,
+      .src_first_index = 0,
+      .src_index_count = draw->vertex.count,
+      .src_index_buffer_size_el =
+         cmdbuf->state.gfx.ib.size / draw->index.index_size,
+   };
+
+   panlib_expand_tris_struct(
+      &precomp_ctx, panlib_1d(tri_count), PANLIB_BARRIER_CSF_WAIT, args,
+      util_logbase2(draw->index.size),
+      vk_topology_to_mesa(ia->primitive_topology),
+      rs->polygon_mode == VK_POLYGON_MODE_LINE
+         ? PANLIB_EXPAND_TRIS_LINE_MODE_LINE
+         : PANLIB_EXPAND_TRIS_LINE_MODE_POINT);
+
+   draw->polygon_mode_expansion.dst_draw_mode =
+      rs->polygon_mode == VK_POLYGON_MODE_LINE ? MALI_DRAW_MODE_LINES
+                                               : MALI_DRAW_MODE_POINTS;
+   draw->polygon_mode_expansion.dst_ib = dst.gpu;
+   draw->polygon_mode_expansion.dst_index_count = dst_count;
+
+   return VK_SUCCESS;
 }
 
 static void
@@ -4019,12 +4095,26 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
 
    struct cs_index tracing_scratch_regs = cs_scratch_reg_tuple(b, 0, 4);
 
+   const bool expanded_ib = draw->polygon_mode_expansion.dst_ib != 0;
+
    cs_update_vt_ctx(b) {
       cs_move32_to(b, cs_sr_reg32(b, IDVS, GLOBAL_ATTRIBUTE_OFFSET), 0);
-      cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_COUNT), draw->vertex.count);
+      if (expanded_ib) {
+         cs_move64_to(b, cs_sr_reg64(b, IDVS, INDEX_BUFFER),
+                      draw->polygon_mode_expansion.dst_ib);
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_BUFFER_SIZE),
+                      draw->polygon_mode_expansion.dst_index_count *
+                         sizeof(uint32_t));
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_COUNT),
+                      draw->polygon_mode_expansion.dst_index_count);
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_OFFSET), 0);
+      } else {
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_COUNT), draw->vertex.count);
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_OFFSET),
+                      draw->index.offset);
+      }
       cs_move32_to(b, cs_sr_reg32(b, IDVS, INSTANCE_COUNT),
                    draw->instance.count);
-      cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_OFFSET), draw->index.offset);
       cs_move32_to(b, cs_sr_reg32(b, IDVS, VERTEX_OFFSET), draw->vertex.base);
       /* NIR expects zero-based instance ID, but even if it did have an
        * intrinsic to load the absolute instance ID, we'd want to keep it
@@ -4110,6 +4200,7 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
 #endif
       }
    }
+
 }
 
 static void
@@ -4558,6 +4649,10 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
       };
       panvk_per_arch(emit_barrier)(cmdbuf, deps);
    }
+
+   result = prepare_polygon_mode_expansion(cmdbuf, &draw);
+   if (result != VK_SUCCESS)
+      return;
 
    result = prepare_draw(cmdbuf, &draw);
    if (result != VK_SUCCESS)
