@@ -383,3 +383,25 @@ Images (clCopyImage 2D)@2Dto3D,Fail
 Images (clCopyImage 3D),Fail
 Images (clCopyImage 3D)@3Dto2D,Fail
 Images (clCopyImage 3D)@3Dto2Darray,Fail
+
+# VKCTS 1.4.4.2 -> 1.4.5.3 uprev
+dEQP-VK.wsi.xlib.present_timing.query.parallel.parallel,Fail
+
+# Culling with polygonMode = LINE: panvk emulates wireframe via a compute
+# pre-pass that expands triangles into LINE_LIST primitives. The HW
+# rasterizer can no longer apply triangle-orientation culling on the
+# resulting lines, so cullMode is effectively ignored on the wireframe
+# path. Conformant handling requires post-VS positions to cull per
+# triangle before expansion (GS emulation).
+dEQP-VK.rasterization.culling.front_triangles_line,Fail
+dEQP-VK.rasterization.culling.front_triangles_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangles_line,Fail
+dEQP-VK.rasterization.culling.back_triangles_reverse_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_strip_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_strip_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_strip_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_strip_reverse_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_fan_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_fan_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_fan_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_fan_reverse_line,Fail

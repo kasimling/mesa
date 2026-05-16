@@ -92,3 +92,28 @@ kraid-dEQP-VK.renderpasses.renderpass1.suballocation.subpass_dependencies.self_d
 kraid-dEQP-VK.renderpasses.renderpass2.suballocation.subpass_dependencies.self_dependency.render_size_128_128.geometry_to_indirectdraw,Fail
 kraid-dEQP-VK.renderpasses.renderpass2.suballocation.subpass_dependencies.self_dependency.render_size_512_512.geometry_to_indirectdraw,Fail
 kraid-dEQP-VK.renderpasses.renderpass2.suballocation.subpass_dependencies.self_dependency.render_size_64_64.geometry_to_indirectdraw,Fail
+
+# VKCTS 1.4.4.2 -> 1.4.5.3 uprev
+dEQP-VK.wsi.xcb.present_timing.basic.timing_queue,Fail
+dEQP-VK.wsi.xcb.present_timing.query.parallel.parallel,Fail
+dEQP-VK.wsi.xlib.present_timing.basic.timing_queue,Fail
+dEQP-VK.wsi.xlib.present_timing.query.parallel.parallel,Fail
+
+# Culling with polygonMode = LINE: panvk emulates wireframe via a compute
+# pre-pass that expands triangles into LINE_LIST primitives. The HW
+# rasterizer can no longer apply triangle-orientation culling on the
+# resulting lines, so cullMode is effectively ignored on the wireframe
+# path. Conformant handling requires post-VS positions to cull per
+# triangle before expansion (GS emulation).
+dEQP-VK.rasterization.culling.front_triangles_line,Fail
+dEQP-VK.rasterization.culling.front_triangles_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangles_line,Fail
+dEQP-VK.rasterization.culling.back_triangles_reverse_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_strip_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_strip_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_strip_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_strip_reverse_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_fan_line,Fail
+dEQP-VK.rasterization.culling.front_triangle_fan_reverse_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_fan_line,Fail
+dEQP-VK.rasterization.culling.back_triangle_fan_reverse_line,Fail
