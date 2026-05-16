@@ -3547,6 +3547,30 @@ update_prims_generated_query(struct panvk_cmd_buffer *cmdbuf,
    }
 }
 
+static uint64_t
+panvk_polygon_mode_arena_get(struct panvk_cmd_buffer *cmdbuf)
+{
+   struct panvk_polygon_mode_arena *arena = &cmdbuf->state.poly_arena;
+
+   if (panvk_priv_mem_check_alloc(arena->mem))
+      return panvk_priv_mem_dev_addr(arena->mem);
+
+   struct panvk_pool_alloc_info info = {
+      .size = PANVK_POLY_ARENA_BYTES,
+      .alignment = 4,
+   };
+   arena->mem = panvk_pool_alloc_mem(&cmdbuf->desc_pool, info);
+   if (!panvk_priv_mem_check_alloc(arena->mem))
+      return 0;
+
+   panvk_priv_mem_write_array(arena->mem, 0, uint32_t, 2, hdr) {
+      hdr[0] = 0;
+      hdr[1] = 0;
+   }
+
+   return panvk_priv_mem_dev_addr(arena->mem);
+}
+
 static VkResult
 prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
                                struct panvk_draw_info *draw)
@@ -3573,12 +3597,92 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
       return VK_SUCCESS;
    }
 
-   assert(!draw->indirect.buffer_dev_addr);
+   const bool indexed = draw->index.index_size != 0;
+
+   const bool line_mode = rs->polygon_mode == VK_POLYGON_MODE_LINE;
+   const uint32_t out_verts_per_tri = line_mode ? 6 : 3;
+   const enum mali_draw_mode dst_draw_mode =
+      line_mode ? MALI_DRAW_MODE_LINES : MALI_DRAW_MODE_POINTS;
+   const uint32_t src_index_log2_arg =
+      indexed ? util_logbase2(draw->index.index_size)
+              : PANLIB_EXPAND_TRIS_LOG2_NONINDEXED;
+   const uint32_t line_mode_arg =
+      line_mode ? PANLIB_EXPAND_TRIS_LINE_MODE_LINE
+                : PANLIB_EXPAND_TRIS_LINE_MODE_POINT;
+
+   if (draw->indirect.buffer_dev_addr) {
+      const uint32_t max_draws = draw->indirect.draw_count;
+      if (max_draws == 0)
+         return VK_SUCCESS;
+
+      const uint64_t arena_gpu = panvk_polygon_mode_arena_get(cmdbuf);
+      if (!arena_gpu)
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+      const uint32_t dst_cmds_bytes =
+         max_draws * PANLIB_EXPAND_TRIS_INDIRECT_CMD_DW * sizeof(uint32_t);
+      struct pan_ptr dst_cmds =
+         panvk_cmd_alloc_dev_mem(cmdbuf, desc, dst_cmds_bytes, 4);
+      if (!dst_cmds.gpu)
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+      const uint64_t arena_payload_gpu =
+         arena_gpu + PANVK_POLY_ARENA_PAYLOAD_OFFSET;
+      const uint32_t arena_size_dw =
+         (PANVK_POLY_ARENA_BYTES - PANVK_POLY_ARENA_PAYLOAD_OFFSET) / 4;
+
+      struct panvk_precomp_ctx precomp_ctx =
+         panvk_per_arch(precomp_cs)(cmdbuf);
+
+      struct panlib_expand_tris_scan_args scan_args = {
+         .arena_head = arena_gpu + PANVK_POLY_ARENA_HEAD_OFFSET,
+         .arena_overflow = arena_gpu + PANVK_POLY_ARENA_OVERFLOW_OFFSET,
+         .arena_size_dw = arena_size_dw,
+         .src_cmds = draw->indirect.buffer_dev_addr,
+         .dst_cmds = dst_cmds.gpu,
+         .src_cmd_stride_dw = draw->indirect.stride / sizeof(uint32_t),
+         .draw_count = max_draws,
+         .draw_count_buffer = draw->indirect.count_buffer_dev_addr,
+         .max_draw_count = max_draws,
+      };
+
+      panlib_expand_tris_scan_struct(
+         &precomp_ctx, panlib_1d(max_draws), PANLIB_BARRIER_CSF_WAIT,
+         scan_args, prim, line_mode_arg, indexed ? 1 : 0);
+
+      struct panlib_expand_tris_indirect_args expand_args = {
+         .src_indices = indexed ? cmdbuf->state.gfx.ib.dev_addr : 0,
+         .dst_indices = arena_payload_gpu,
+         .src_cmds = draw->indirect.buffer_dev_addr,
+         .dst_cmds = dst_cmds.gpu,
+         .src_cmd_stride_dw = draw->indirect.stride / sizeof(uint32_t),
+         .draw_count = max_draws,
+         .draw_count_buffer = draw->indirect.count_buffer_dev_addr,
+         .max_draw_count = max_draws,
+         .src_index_buffer_size_el =
+            indexed ? cmdbuf->state.gfx.ib.size / draw->index.index_size : 0,
+      };
+
+      panlib_expand_tris_indirect_struct(
+         &precomp_ctx, panlib_3d(64, max_draws, 1), PANLIB_BARRIER_CSF_SYNC,
+         expand_args, src_index_log2_arg, prim, line_mode_arg,
+         indexed ? 1 : 0);
+
+      struct panvk_cs_deps deps = {0};
+      deps.dst[PANVK_SUBQUEUE_VERTEX_TILER].wait_subqueue_mask =
+         BITFIELD_BIT(PANVK_SUBQUEUE_COMPUTE);
+      deps.src[PANVK_SUBQUEUE_COMPUTE].wait_sb_mask = SB_MASK(LS);
+      panvk_per_arch(emit_barrier)(cmdbuf, deps);
+
+      draw->polygon_mode_expansion.dst_draw_mode = dst_draw_mode;
+      draw->polygon_mode_expansion.dst_ib = arena_payload_gpu;
+      draw->polygon_mode_expansion.dst_index_count = 0;
+      draw->polygon_mode_expansion.dst_cmds = dst_cmds.gpu;
+      return VK_SUCCESS;
+   }
 
    const uint32_t tri_count =
       u_decomposed_prims_for_vertices(prim, draw->vertex.count);
-   const uint32_t out_verts_per_tri =
-      rs->polygon_mode == VK_POLYGON_MODE_LINE ? 6 : 3;
    const uint32_t dst_count = tri_count * out_verts_per_tri;
 
    if (dst_count == 0)
@@ -3591,7 +3695,6 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
 
    struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
 
-   const bool indexed = draw->index.index_size != 0;
    struct panlib_expand_tris_args args = {
       .src_indices = indexed ? cmdbuf->state.gfx.ib.dev_addr + draw->index.offset * draw->index.index_size
                              : 0,
@@ -3604,16 +3707,9 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
 
    panlib_expand_tris_struct(
       &precomp_ctx, panlib_1d(tri_count), PANLIB_BARRIER_CSF_WAIT, args,
-      indexed ? util_logbase2(draw->index.index_size)
-              : PANLIB_EXPAND_TRIS_LOG2_NONINDEXED,
-      vk_topology_to_mesa(ia->primitive_topology),
-      rs->polygon_mode == VK_POLYGON_MODE_LINE
-         ? PANLIB_EXPAND_TRIS_LINE_MODE_LINE
-         : PANLIB_EXPAND_TRIS_LINE_MODE_POINT);
+      src_index_log2_arg, prim, line_mode_arg);
 
-   draw->polygon_mode_expansion.dst_draw_mode =
-      rs->polygon_mode == VK_POLYGON_MODE_LINE ? MALI_DRAW_MODE_LINES
-                                               : MALI_DRAW_MODE_POINTS;
+   draw->polygon_mode_expansion.dst_draw_mode = dst_draw_mode;
    draw->polygon_mode_expansion.dst_ib = dst.gpu;
    draw->polygon_mode_expansion.dst_index_count = dst_count;
 

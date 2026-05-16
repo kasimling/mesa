@@ -154,6 +154,109 @@ panlib_expand_tris(
                            v0, v1, v2, line_mode__2);
 }
 
+KERNEL(64)
+panlib_expand_tris_scan(
+   global atomic_uint *arena_head,
+   global atomic_uint *arena_overflow,
+   uint32_t arena_size_dw,
+   global uint32_t *src_cmds,
+   global uint32_t *dst_cmds,
+   uint32_t src_cmd_stride_dw,
+   uint32_t draw_count,
+   global uint32_t *draw_count_buffer,
+   uint32_t max_draw_count,
+   uint32_t topology__7,
+   uint32_t line_mode__2,
+   uint32_t is_indexed__2)
+{
+   uint32_t draw_id = cl_global_id.x;
+   uint32_t effective_draw_count = draw_count_buffer
+      ? min(*draw_count_buffer, max_draw_count) : draw_count;
+   if (draw_id >= effective_draw_count)
+      return;
+
+   global uint32_t *src_cmd = src_cmds + draw_id * src_cmd_stride_dw;
+   global uint32_t *dst_cmd = dst_cmds + draw_id * PANLIB_EXPAND_TRIS_INDIRECT_CMD_DW;
+
+   uint32_t index_count    = src_cmd[0];
+   uint32_t instance_count = src_cmd[1];
+   uint32_t vertex_offset  = is_indexed__2 ? src_cmd[3] : src_cmd[2];
+   uint32_t first_instance = is_indexed__2 ? src_cmd[4] : src_cmd[3];
+
+   uint32_t tri_count = u_decomposed_prims_for_vertices(topology__7, index_count);
+   uint32_t out_per_tri = line_mode__2 ? 6 : 3;
+   uint32_t need_dw = tri_count * out_per_tri;
+
+   uint32_t my_offset_dw = atomic_fetch_add_explicit(
+      arena_head, need_dw, memory_order_relaxed);
+
+   if (my_offset_dw + need_dw > arena_size_dw) {
+      atomic_store_explicit(arena_overflow, 1, memory_order_relaxed);
+      dst_cmd[0] = 0;
+      dst_cmd[1] = 0;
+      dst_cmd[2] = 0;
+      dst_cmd[3] = 0;
+      dst_cmd[4] = 0;
+      return;
+   }
+
+   dst_cmd[0] = need_dw;
+   dst_cmd[1] = instance_count;
+   dst_cmd[2] = my_offset_dw;
+   dst_cmd[3] = vertex_offset;
+   dst_cmd[4] = first_instance;
+}
+
+KERNEL(64)
+panlib_expand_tris_indirect(
+   uint64_t src_indices,
+   global uint8_t *dst_indices,
+   global uint32_t *src_cmds,
+   global uint32_t *dst_cmds,
+   uint32_t src_cmd_stride_dw,
+   uint32_t draw_count,
+   global uint32_t *draw_count_buffer,
+   uint32_t max_draw_count,
+   uint32_t src_index_buffer_size_el,
+   uint32_t src_index_log2__4,
+   uint32_t topology__7,
+   uint32_t line_mode__2,
+   uint32_t is_indexed__2)
+{
+   uint32_t effective_draw_count = draw_count_buffer
+      ? min(*draw_count_buffer, max_draw_count) : draw_count;
+
+   uint32_t draw_id = cl_group_id.y;
+   if (draw_id >= effective_draw_count)
+      return;
+
+   global uint32_t *src_cmd = src_cmds + draw_id * src_cmd_stride_dw;
+   global uint32_t *dst_cmd = dst_cmds + draw_id * PANLIB_EXPAND_TRIS_INDIRECT_CMD_DW;
+
+   uint32_t out_per_tri = line_mode__2 ? 6 : 3;
+   uint32_t tri_count = dst_cmd[0] / out_per_tri;
+   uint32_t dst_offset_dw = dst_cmd[2];
+   uint32_t base_index = is_indexed__2 ? src_cmd[2] : 0;
+
+   global uint32_t *out = (global uint32_t *) dst_indices + dst_offset_dw;
+
+   for (uint32_t t = cl_local_id.x; t < tri_count; t += 64) {
+      uint32_t i0_el, i1_el, i2_el;
+
+      panlib_expand_tris_tri_indices(topology__7, base_index, t,
+                                     &i0_el, &i1_el, &i2_el);
+      uint32_t v0 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                          i0_el, src_index_log2__4);
+      uint32_t v1 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                          i1_el, src_index_log2__4);
+      uint32_t v2 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                          i2_el, src_index_log2__4);
+
+      panlib_expand_tris_emit(out, t, v0, v1, v2, line_mode__2);
+   }
+}
+#endif
+
 
 #elif PAN_ARCH < 9
 

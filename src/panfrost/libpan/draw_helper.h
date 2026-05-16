@@ -21,6 +21,11 @@
  * source index buffer, synthesize the index from the element id".
  */
 #define PANLIB_EXPAND_TRIS_LOG2_NONINDEXED 3
+
+/* panlib_expand_tris_indirect(..) writes its destination cmd array in
+ * VkDrawIndexedIndirectCommand shape (5 dwords) regardless of source.
+ */
+#define PANLIB_EXPAND_TRIS_INDIRECT_CMD_DW 5
 #endif
 
 #if (PAN_ARCH == 6 || PAN_ARCH == 7)

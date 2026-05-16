@@ -19,6 +19,7 @@
 #include "panvk_cmd_dispatch.h"
 #include "panvk_cmd_draw.h"
 #include "panvk_cmd_push_constant.h"
+#include "panvk_mempool.h"
 #include "panvk_queue.h"
 
 #include "vk_command_buffer.h"
@@ -564,6 +565,19 @@ struct panvk_cond_render_state {
    enum mali_cs_condition exec_cond;
 };
 
+/* Shared scratch IB region: one BO per CB, bump-allocated GPU-side by
+ * the polygon-mode expansion scan kernel. Sized to a hard cap so total
+ * memory does not scale with worst-case per-draw output.
+ */
+#define PANVK_POLY_ARENA_BYTES            (16u * 1024 * 1024)
+#define PANVK_POLY_ARENA_HEAD_OFFSET      0
+#define PANVK_POLY_ARENA_OVERFLOW_OFFSET  4
+#define PANVK_POLY_ARENA_PAYLOAD_OFFSET   8
+
+struct panvk_polygon_mode_arena {
+   struct panvk_priv_mem mem;
+};
+
 struct panvk_cmd_buffer {
    struct vk_command_buffer vk;
    VkCommandBufferUsageFlags flags;
@@ -586,6 +600,8 @@ struct panvk_cmd_buffer {
       bool uses_poly_heap;
 
       struct panvk_cond_render_state cond_render;
+
+      struct panvk_polygon_mode_arena poly_arena;
    } state;
 };
 
