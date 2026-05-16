@@ -71,6 +71,87 @@ panlib_update_prims_generated_query_indirect(
    }
 }
 
+static inline uint32_t
+panlib_read_index_u32(uint64_t src, uint32_t size_el, uint32_t el,
+                      uint32_t log2_sz)
+{
+   return poly_load_index((uintptr_t) src, size_el, el, 1u << log2_sz);
+}
+
+static inline void
+panlib_expand_tris_tri_indices(uint32_t topology, uint32_t first, uint32_t tid,
+                               uint32_t *i0, uint32_t *i1, uint32_t *i2)
+{
+   switch (topology) {
+   case MESA_PRIM_TRIANGLES:
+      *i0 = first + 3 * tid;
+      *i1 = *i0 + 1;
+      *i2 = *i0 + 2;
+      break;
+   case MESA_PRIM_TRIANGLE_STRIP:
+      *i0 = first + tid;
+      *i1 = *i0 + 1;
+      *i2 = *i0 + 2;
+      break;
+   default: /* MESA_PRIM_TRIANGLE_FAN */
+      *i0 = first;
+      *i1 = first + tid + 1;
+      *i2 = first + tid + 2;
+      break;
+   }
+}
+
+static inline void
+panlib_expand_tris_emit(global uint32_t *out, uint32_t slot,
+                        uint32_t v0, uint32_t v1, uint32_t v2,
+                        uint32_t line_mode)
+{
+   if (line_mode) {
+      out[slot * 6 + 0] = v0;
+      out[slot * 6 + 1] = v1;
+      out[slot * 6 + 2] = v1;
+      out[slot * 6 + 3] = v2;
+      out[slot * 6 + 4] = v2;
+      out[slot * 6 + 5] = v0;
+   } else {
+      out[slot * 3 + 0] = v0;
+      out[slot * 3 + 1] = v1;
+      out[slot * 3 + 2] = v2;
+   }
+}
+
+KERNEL(64)
+panlib_expand_tris(
+   uint64_t src_indices,
+   global uint8_t *dst_indices,
+   uint32_t src_first_index,
+   uint32_t src_index_count,
+   uint32_t src_index_buffer_size_el,
+   uint32_t src_index_log2__4,
+   uint32_t topology__7,
+   uint32_t line_mode__2)
+{
+   uint32_t tid = cl_global_id.x;
+   uint32_t tri_count = u_decomposed_prims_for_vertices(topology__7, src_index_count);
+   if (tid >= tri_count)
+      return;
+
+   uint32_t i0_el, i1_el, i2_el;
+   panlib_expand_tris_tri_indices(topology__7, src_first_index, tid,
+                                  &i0_el, &i1_el, &i2_el);
+
+   uint32_t v0 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                       i0_el, src_index_log2__4);
+   uint32_t v1 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                       i1_el, src_index_log2__4);
+   uint32_t v2 = panlib_read_index_u32(src_indices, src_index_buffer_size_el,
+                                       i2_el, src_index_log2__4);
+
+   panlib_expand_tris_emit((global uint32_t *) dst_indices, tid,
+                           v0, v1, v2, line_mode__2);
+}
+
+
 #elif PAN_ARCH < 9
 
 struct panlib_draw_info {

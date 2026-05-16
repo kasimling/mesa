@@ -10,6 +10,14 @@
 
 #pragma once
 
+#if PAN_ARCH >= 10
+/* Encoding shared between panvk and the libpan CL kernel. Topology
+ * is passed as a mesa_prim value (TRIANGLES/STRIP/FAN).
+ */
+#define PANLIB_EXPAND_TRIS_LINE_MODE_POINT 0
+#define PANLIB_EXPAND_TRIS_LINE_MODE_LINE  1
+#endif
+
 #if (PAN_ARCH == 6 || PAN_ARCH == 7)
 /* Keep in sync with panvk_varying_buf_id */
 enum panlib_varying_buf_id {
