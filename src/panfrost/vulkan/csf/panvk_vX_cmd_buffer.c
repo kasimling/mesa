@@ -29,6 +29,8 @@
 #include "panvk_physical_device.h"
 #include "panvk_priv_bo.h"
 #include "panvk_tracepoints.h"
+
+#include "util/log.h"
 #include "panvk_utrace.h"
 
 #include "pan_desc.h"
@@ -884,6 +886,21 @@ init_cs_builders(struct panvk_cmd_buffer *cmdbuf)
 }
 
 static void
+panvk_polygon_mode_arena_check_overflow(struct panvk_cmd_buffer *cmdbuf)
+{
+   if (!panvk_priv_mem_check_alloc(cmdbuf->state.poly_arena.mem))
+      return;
+
+   panvk_priv_mem_readback(cmdbuf->state.poly_arena.mem,
+                           PANVK_POLY_ARENA_OVERFLOW_OFFSET,
+                           uint32_t, overflow) {
+      if (*overflow)
+         mesa_logw("panvk: polygon-mode expansion arena overflowed; "
+                   "some indirect wireframe draws were dropped");
+   }
+}
+
+static void
 panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
                    VkCommandBufferResetFlags flags)
 {
@@ -891,6 +908,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
       container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
 
+   panvk_polygon_mode_arena_check_overflow(cmdbuf);
    vk_command_buffer_reset(&cmdbuf->vk);
 
    panvk_pool_reset(&cmdbuf->cs_pool);
@@ -916,6 +934,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
    struct panvk_cmd_buffer *cmdbuf =
       container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+
+   panvk_polygon_mode_arena_check_overflow(cmdbuf);
 
    for (uint32_t i = 0; i < ARRAY_SIZE(cmdbuf->utrace.uts); i++)
       u_trace_fini(&cmdbuf->utrace.uts[i]);
