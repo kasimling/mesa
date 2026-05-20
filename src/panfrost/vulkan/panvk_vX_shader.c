@@ -43,6 +43,7 @@
 #include "compiler/bifrost/bifrost_compile.h"
 #include "compiler/pan_compiler.h"
 #include "compiler/pan_nir.h"
+#include "compiler/pan_nir_prolog.h"
 #include "pan_shader.h"
 
 #include "vk_log.h"
@@ -1742,6 +1743,8 @@ panvk_compile_shader(struct panvk_device *dev,
          if (v == PANVK_VS_VARIANT_SW)
             panvk_nir_lower_compute_vs(nir);
 
+         inputs.clip_distance_array_size = nir->info.clip_distance_array_size;
+
          variant->own_bin = true;
 
          result = panvk_compile_nir(dev, nir, info->internal_flags, &variant_inputs,
@@ -1889,6 +1892,8 @@ panvk_compile_shader(struct panvk_device *dev,
       nir_assign_io_var_locations(nir, nir_var_shader_out);
       panvk_lower_nir_io(nir);
       pan_nir_lower_mediump_io(nir);
+
+      NIR_PASS(_, nir, pan_nir_lower_clip_distance_fs);
 
       /* Lower FS outputs now so that we can lower load_blend_descriptor_pan
        * to a driver-provided FAU instead of using the blend descriptors
@@ -2748,7 +2753,7 @@ emit_varying_attrs(struct panvk_pool *desc_pool,
             gl_varying_slot loc = slot->location;
 
             enum pipe_format pfmt = PIPE_FORMAT_NONE;
-            bool is_hw = loc < VARYING_SLOT_VAR0;
+            bool is_hw = (BITFIELD64_BIT(loc) & PAN_HARDWARE_VARYING_BITS) != 0;
             bool is_present = is_hw || bit_sizes[loc] != 0;
 
             if (is_present && !is_hw) {
@@ -2825,7 +2830,7 @@ panvk_per_arch(link_shaders)(struct panvk_pool *desc_pool,
 
       const gl_varying_slot pos = fs_var->location;
       /* Skip special varyings. */
-      if (pos < VARYING_SLOT_VAR0)
+      if (BITFIELD64_BIT(pos) & PAN_HARDWARE_VARYING_BITS)
          continue;
 
       /* Special buffers are handled explicitly before this loop, everything
