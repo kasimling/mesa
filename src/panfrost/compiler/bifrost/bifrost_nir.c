@@ -9,6 +9,7 @@
 #include "compiler/nir/nir_builder.h"
 #include "panfrost/compiler/pan_compiler.h"
 #include "panfrost/compiler/pan_nir.h"
+#include "panfrost/compiler/pan_nir_prolog.h"
 #include "util/perf/cpu_trace.h"
 #include <sys/stat.h>
 
@@ -815,7 +816,10 @@ bifrost_postprocess_nir(nir_shader *nir,
       /* Needs to run after lower_vs_atomics as it inserts operations between
        * ssbo_atomic and store_output */
       NIR_PASS(_, nir, pan_nir_lower_noperspective_vs);
-      NIR_PASS(_, nir, pan_nir_lower_vs_inputs);
+      info->vs.clip_distance_array_size = inputs->clip_distance_array_size;
+      NIR_PASS(_, nir, pan_nir_lower_clip_distance_vs,
+               inputs->clip_distance_array_size);
+      NIR_PASS(_, nir, pan_nir_lower_vs_inputs, nir);
       NIR_PASS(_, nir, pan_nir_lower_vs_outputs, gpu_arch,
                inputs->varying_layout, info->vs.idvs,
                &info->vs.needs_extended_fifo);
