@@ -661,6 +661,15 @@ panvk_shader_link_cleanup(struct panvk_shader_link *link)
 }
 #endif
 
+#if PAN_ARCH >= 9
+struct MALI_SHADER_PROGRAM;
+
+void panvk_per_arch(prepare_fs_spd)(const struct pan_shader_info *info,
+                                    uint64_t binary, unsigned work_reg_count,
+                                    uint64_t preload,
+                                    struct MALI_SHADER_PROGRAM *cfg);
+#endif
+
 bool panvk_per_arch(nir_lower_input_attachment_loads)(
    nir_shader *nir,
    const struct vk_graphics_pipeline_state *state,
