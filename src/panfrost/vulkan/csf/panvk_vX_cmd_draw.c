@@ -2717,6 +2717,13 @@ prepare_hw_vs(struct panvk_cmd_buffer *cmdbuf,
 /* Registers a v9+ fragment shader may have preloaded */
 #define FS_PRELOAD_REGS BITFIELD64_RANGE(57, 7)
 
+static bool
+vs_has_clip_or_cull(const struct panvk_shader_variant *vs)
+{
+   return vs && (vs->info.vs.clip_distance_array_size > 0 ||
+                 vs->info.vs.cull_distance_array_size > 0);
+}
+
 static const struct panvk_fs_prolog *
 get_fs_prolog(struct panvk_cmd_buffer *cmdbuf,
               const struct pan_fs_prolog_key *prolog_key, bool linked,
@@ -2812,19 +2819,22 @@ link_fs_prolog(struct panvk_cmd_buffer *cmdbuf,
    const struct panvk_shader_variant *vs =
       panvk_hw_vs_variant(cmdbuf->state.gfx.vs.shader);
 
-   if (!vs || vs->info.vs.clip_distance_array_size == 0)
+   if (!vs_has_clip_or_cull(vs))
       return 0;
 
-   /* The cache key only holds the clip distance count, which is enough
-    * because clip distances always pack first in the varying buffer. */
-   ASSERTED const struct pan_varying_slot *clip_slot =
-      pan_varying_layout_find_slot(&vs->info.varyings.formats,
-                                   VARYING_SLOT_CLIP_DIST0);
-   assert(clip_slot && clip_slot->offset == 0);
+   /* The cache key only holds the clip and cull distance counts, which is
+    * enough because clip distances always pack first in the varying buffer. */
+   if (vs->info.vs.clip_distance_array_size > 0) {
+      ASSERTED const struct pan_varying_slot *clip_slot =
+         pan_varying_layout_find_slot(&vs->info.varyings.formats,
+                                      VARYING_SLOT_CLIP_DIST0);
+      assert(clip_slot && clip_slot->offset == 0);
+   }
 
    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
    const struct pan_fs_prolog_key prolog_key = {
       .clip_distance_array_size = vs->info.vs.clip_distance_array_size,
+      .cull_distance_array_size = vs->info.vs.cull_distance_array_size,
    };
 
    if (!fs) {
@@ -3156,8 +3166,8 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
 
    const struct panvk_shader_variant *vs =
       panvk_hw_vs_variant(cmdbuf->state.gfx.vs.shader);
-   bool has_fs_prolog = vs && vs->info.vs.clip_distance_array_size > 0 &&
-                           !rs->rasterizer_discard_enable;
+   bool has_fs_prolog =
+      vs_has_clip_or_cull(vs) && !rs->rasterizer_discard_enable;
 
    if (fs) {
       out->rt_written = color_attachment_written_mask(fs, &dyns->cal);
@@ -3431,7 +3441,7 @@ prepare_dcd(struct panvk_cmd_buffer *cmdbuf,
       fs_user_dirty(cmdbuf) || gfx_state_dirty(cmdbuf, RENDER_STATE) ||
       gfx_state_dirty(cmdbuf, IDVS) ||
       gfx_state_dirty(cmdbuf, OQ) ||
-      /* has_fs_prolog depends on the VS clip distance config */
+      /* has_fs_prolog depends on the VS clip and cull distance config */
       gfx_state_dirty(cmdbuf, VS) || dcd2_dirty;
    bool dcd1_dirty = dyn_gfx_state_dirty(cmdbuf, MS_RASTERIZATION_SAMPLES) ||
                      dyn_gfx_state_dirty(cmdbuf, MS_SAMPLE_MASK) ||
@@ -3500,10 +3510,9 @@ set_tiler_idvs_flags(struct cs_builder *b, struct panvk_cmd_buffer *cmdbuf,
    bool extended_fifo = writes_point_size || vs->info.vs.needs_extended_fifo;
    bool writes_prim_id = vs->info.outputs_written & VARYING_BIT_PRIMITIVE_ID;
    bool fs_reads_prim_id = fs ? fs->info.fs.reads_primitive_id : false;
-   /* The clip prolog reads the clip distance varyings even without a main FS */
+   /* The prolog reads the clip or cull distance varyings even without a main FS */
    bool needs_varyings =
-      fs != NULL || (vs->info.vs.clip_distance_array_size > 0 &&
-                     !rs->rasterizer_discard_enable);
+      fs != NULL || (vs_has_clip_or_cull(vs) && !rs->rasterizer_discard_enable);
 
    bool dirty = hw_vs_user_dirty(cmdbuf) || fs_user_dirty(cmdbuf) ||
                 gfx_state_dirty(cmdbuf, IDVS) ||
