@@ -1907,7 +1907,7 @@ panvk_compile_shader(struct panvk_device *dev,
       panvk_lower_nir_io(nir);
       pan_nir_lower_mediump_io(nir);
 
-      NIR_PASS(_, nir, pan_nir_lower_clip_distance_fs);
+      NIR_PASS(_, nir, pan_nir_lower_clip_cull_distance_fs);
 
       /* Lower FS outputs now so that we can lower load_blend_descriptor_pan
        * to a driver-provided FAU instead of using the blend descriptors

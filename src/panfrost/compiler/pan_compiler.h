@@ -59,6 +59,7 @@ struct pan_compile_inputs {
    /* Size of the gl_ClipDistance array written by the VS. Zero disables clip
     * distance lowering. */
    uint8_t clip_distance_array_size;
+   uint8_t cull_distance_array_size;
 
    /* Settings to move constants into the FAU. */
    struct {
@@ -509,6 +510,9 @@ struct pan_shader_info {
 
          /* Size of the gl_ClipDistance array written by the shader */
          uint8_t clip_distance_array_size;
+
+         /* Size of the gl_CullDistance array written by the shader */
+         uint8_t cull_distance_array_size;
       } vs;
 
       struct {
