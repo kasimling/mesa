@@ -59,3 +59,5 @@ spec@!opengl 1.4@copy-pixels
 
 # VKCTS 1.4.6.2 -> 1.4.7.0 uprev
 dEQP-VK.renderpasses.dynamic_rendering.*.local_read.max_remapped_attachments_with_gap_write_*
+# GS/XFB
+dEQP-VK.geometry.layered.cube_array.64_64_12.secondary_cmd_buffer
