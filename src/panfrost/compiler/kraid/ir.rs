@@ -2320,6 +2320,8 @@ pub struct ShaderInfo {
     pub src_swizzles_legal: bool,
     /// Shader stage
     pub stage: ShaderStage,
+    /// Registers that the shader linked after this one preloads
+    pub preserved_regs: u64,
 }
 
 impl ShaderInfo {

@@ -83,10 +83,34 @@ impl Arena {
         }
     }
 
+    fn new_capped(model: &dyn Model, regs: u16) -> Arena {
+        let limit = regs * 4;
+        let granularity: u8 = if regs <= 16 {
+            limit.try_into().unwrap()
+        } else if model.arch() < 15 {
+            32 * 4
+        } else {
+            16 * 4
+        };
+        Arena::from_reg_ranges(model, 0..limit, 0..0, granularity)
+    }
+
     /// Creates a new register arena for blend shaders
     pub fn new_blend(model: &dyn Model) -> Arena {
-        let limit = 16 * 4;
-        Arena::from_reg_ranges(model, 0..limit, 0..0, limit as u8)
+        Arena::new_capped(model, 16)
+    }
+
+    /// Creates a register arena that leaves the given preloaded registers
+    /// untouched for the shader linked after this one (e.g. a prolog).
+    pub fn new_preserving(model: &dyn Model, live_bytes: u32, preserved: u64) -> Arena {
+        debug_assert_ne!(preserved, 0);
+        let lowest: u16 = preserved.trailing_zeros().try_into().unwrap();
+        let cap = lowest.min(u16::from(model.max_reg_count()));
+        /* Keep the arena edges even (8-byte aligned) as required by
+         * from_reg_ranges(). */
+        let cap = cap & !1;
+        let regs = if live_bytes <= 16 * 4 && cap >= 16 { 16 } else { cap };
+        Arena::new_capped(model, regs)
     }
 
     /// Creates a new register arena by using bare register ranges
@@ -122,6 +146,25 @@ impl Arena {
             low_range,
             high_range,
         }
+    }
+
+    /// Creates a new register arena for blend shaders
+    pub fn new_blend(model: &dyn Model) -> Arena {
+        Arena::new_capped(model, 16)
+    }
+
+    pub fn new_preserving(
+        model: &dyn Model,
+        live_bytes: u32,
+        preserved: u64,
+    ) -> Arena {
+        let lowest: u16 = preserved.trailing_zeros().try_into().unwrap();
+        let cap = lowest.min(model.max_reg_count().into());
+        Arena::new_capped(model, if live_bytes <= 16 * 4 && cap >= 16 {
+            16
+        } else {
+            cap
+        })
     }
 
     /// Returns the number of bytes used from this arena.  This will be updated
@@ -2882,15 +2925,24 @@ impl Shader<'_> {
         assert_eq!(self.functions.len(), 1);
         pass!(self.lower_repeated_phi_srcs());
 
-        if self.info.stage == ShaderStage::Blend {
-            let arena = Arena::new_blend(model);
+        if self.info.stage == ShaderStage::Blend || self.info.preserved_regs != 0 {
+            let live = Liveness::for_shader(self);
+            let arena = if self.info.stage == ShaderStage::Blend {
+                Arena::new_blend(self.model)
+            } else {
+                Arena::new_preserving(
+                    self.model,
+                    live.max_live_bytes().reg,
+                    self.info.preserved_regs,
+                )
+            };
 
             pass!(self.prop_oob_reg_in(&arena));
 
             let live = Liveness::for_function(self.entrypoint(), model);
             assert!(
                 live.max_live_bytes().reg <= u32::from(arena.limit()),
-                "Blend shaders cannot spill"
+                "Blend shaders and prologs cannot spill"
             );
 
             self.run_pass("allocating registers", |s| {

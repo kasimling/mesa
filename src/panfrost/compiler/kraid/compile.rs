@@ -303,6 +303,7 @@ pub extern "C" fn kraid_compile_nir(
 
     let stage = stage_from_nir(nir.info.stage(), inputs.is_blend, idvs);
     let mut s = Shader::from_nir(model.as_ref(), nir, stage);
+    s.info.preserved_regs = inputs.preserved_regs;
     s.run_pass("after translation from NIR", |_| {});
 
     pass!(s.remat_constants());
