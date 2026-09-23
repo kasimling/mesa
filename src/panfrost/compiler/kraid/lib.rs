@@ -21,6 +21,7 @@ mod legalize_src_swizzles;
 mod liveness;
 mod lower_blend_call;
 mod lower_copy;
+mod lower_end_to_jump;
 mod lower_mkvec_swz;
 mod message_slots;
 mod model;

@@ -1212,6 +1212,29 @@ va_lower_blend(bi_context *ctx)
    }
 }
 
+/*
+ * Instead of ending the shader, jump to the shader whose address is in the
+ * next_shader_fau word, after waiting for everything END would have waited
+ * for.
+ */
+static void
+va_lower_end_to_jump(bi_context *ctx)
+{
+   const unsigned word = ctx->inputs->next_shader_fau;
+   const bi_index target = bi_fau(BIR_FAU_UNIFORM | (word >> 1), word & 1);
+
+   bi_foreach_instr_global_safe(ctx, I) {
+      if (I->flow != VA_FLOW_END)
+         continue;
+
+      assert(I->op != BI_OPCODE_BLEND);
+      I->flow = VA_FLOW_WAIT0126;
+
+      bi_builder b = bi_init_builder(ctx, bi_after_instr(I));
+      bi_branchzi(&b, va_zero_lut(), target, BI_CMPF_EQ);
+   }
+}
+
 void
 bi_pack_valhall(bi_context *ctx, struct util_dynarray *emission)
 {
@@ -1222,6 +1245,9 @@ bi_pack_valhall(bi_context *ctx, struct util_dynarray *emission)
    /* Late lowering */
    if (ctx->stage == MESA_SHADER_FRAGMENT && !ctx->inputs->is_blend)
       va_lower_blend(ctx);
+
+   if (ctx->inputs->next_shader_fau)
+      va_lower_end_to_jump(ctx);
 
    bool has_pool = false;
    unsigned num_instrs = 0;

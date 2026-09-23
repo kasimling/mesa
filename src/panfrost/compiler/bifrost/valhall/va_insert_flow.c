@@ -467,7 +467,7 @@ va_insert_flow_control_nops(bi_context *ctx)
 
       /* Terminate helpers after the last use */
       if (ctx->stage == MESA_SHADER_FRAGMENT && !ctx->inputs->is_blend &&
-          block->pass_flags && bi_block_terminates_helpers(block)) {
+          block->pass_flags && bi_block_terminates_helpers(ctx, block)) {
 
          bi_foreach_instr_in_block_safe_rev(block, I) {
             if (bi_instr_uses_helpers(I)) {

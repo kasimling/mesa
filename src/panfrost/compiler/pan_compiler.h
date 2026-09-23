@@ -38,6 +38,8 @@ struct pan_compile_inputs {
    bool is_blend, is_blit;
    bool skip_atest;
    uint64_t preserved_regs;
+   /* 32-bit FAU word holding the address to jump to at the end, 0 if none */
+   uint16_t next_shader_fau;
    bool no_idvs;
    uint32_t view_mask;
 

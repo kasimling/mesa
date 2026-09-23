@@ -146,8 +146,12 @@ bi_block_uses_helpers(bi_block *block)
 }
 
 bool
-bi_block_terminates_helpers(bi_block *block)
+bi_block_terminates_helpers(bi_context *ctx, bi_block *block)
 {
+   /* The shader we jump to at the end may need helpers */
+   if (ctx->inputs->next_shader_fau && bi_num_successors(block) == 0)
+      return false;
+
    /* Can't terminate if a successor needs helpers */
    bi_foreach_successor(block, succ) {
       if (succ->pass_flags & 1)
@@ -182,6 +186,8 @@ bi_analyze_helper_terminate(bi_context *ctx)
    if (ctx->stage != MESA_SHADER_FRAGMENT || ctx->inputs->is_blend)
       return;
 
+   assert(!ctx->inputs->next_shader_fau || ctx->arch >= 9);
+
    /* Clear flags */
    bi_foreach_block(ctx, block)
       block->pass_flags = 0;
@@ -191,7 +197,9 @@ bi_analyze_helper_terminate(bi_context *ctx)
     * if the (unique) last block uses helpers, only that block is tested.
     */
    bi_foreach_block_rev(ctx, block) {
-      if (block->pass_flags == 0 && bi_block_uses_helpers(block))
+      if (block->pass_flags == 0 &&
+          (bi_block_uses_helpers(block) ||
+           !bi_block_terminates_helpers(ctx, block)))
          bi_propagate_pass_flag(block);
    }
 }
@@ -205,7 +213,7 @@ bi_mark_clauses_td(bi_context *ctx)
    /* Finally, mark clauses requiring helpers */
    bi_foreach_block(ctx, block) {
       /* At the end, there are helpers iff we don't terminate */
-      bool helpers = !bi_block_terminates_helpers(block);
+      bool helpers = !bi_block_terminates_helpers(ctx, block);
 
       bi_foreach_clause_in_block_rev(block, clause) {
          bi_foreach_instr_in_clause_rev(block, clause, I) {
