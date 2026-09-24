@@ -893,6 +893,9 @@ lower_load_push_consts(nir_shader *nir, struct panvk_shader_variant *shader)
             16);
 
       shader_use_sysval(shader, graphics, blend.constants);
+#if PAN_ARCH >= 10
+      shader_use_sysval(shader, graphics, fs_prolog_next);
+#endif
    }
 
    progress = false;

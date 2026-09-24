@@ -888,6 +888,11 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
                      cmdbuf->state.gfx.fs.blend_descs[i]);
    }
 
+#if PAN_ARCH >= 10
+   set_gfx_sysval(cmdbuf, dirty_sysvals, fs_prolog_next,
+                  fs ? panvk_shader_variant_get_dev_addr(fs) : 0);
+#endif
+
    if (dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
        dyn_gfx_state_dirty(cmdbuf, VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE) ||
        dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_CLIP_ENABLE) ||

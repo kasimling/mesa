@@ -116,7 +116,7 @@ struct panvk_common_sysvals_inner {
 } __attribute__((aligned(FAU_WORD_SIZE)));
 
 struct panvk_common_sysvals {
-   uint32_t _pad[4];
+   uint32_t _pad[6];
    struct panvk_common_sysvals_inner common;
 } __attribute__((aligned(FAU_WORD_SIZE)));
 
@@ -142,6 +142,9 @@ struct panvk_graphics_sysvals {
    struct {
       float constants[4];
    } blend;
+
+   /* Main FS address a clip prolog jumps to, at a fixed FAU word too */
+   aligned_u64 fs_prolog_next;
 
    /* This must be at the same offset for both compute and graphics */
    struct panvk_common_sysvals_inner common;
@@ -212,6 +215,9 @@ struct panvk_graphics_sysvals {
 
 static_assert(offsetof(struct panvk_graphics_sysvals, blend) == 0,
               "panvk_graphics_sysvals::blend must be at the start");
+static_assert(offsetof(struct panvk_graphics_sysvals, fs_prolog_next) ==
+                 sizeof(((struct panvk_graphics_sysvals *)NULL)->blend),
+              "panvk_graphics_sysvals::fs_prolog_next must follow blend");
 static_assert(offsetof(struct panvk_graphics_sysvals, common) ==
                  offsetof(struct panvk_common_sysvals, common),
               "Common sysvals must be at the same offset everywhere");
@@ -228,7 +234,7 @@ struct panvk_compute_sysvals {
       uint32_t x, y, z;
    } base;
 
-   uint32_t _pad;
+   uint32_t _pad[3];
 
    /* This must be at the same offset for both compute and graphics */
    struct panvk_common_sysvals_inner common;
