@@ -657,8 +657,14 @@ panvk_per_arch(get_physical_device_features)(
       /* VK_KHR_pipeline_executable_properties */
       .pipelineExecutableInfo = true,
 
-      /* VK_KHR_robustness2 */
-      .robustBufferAccess2 = PAN_ARCH >= 11,
+      /* VK_KHR_robustness2
+       *
+       * v11+ hardware already provides the exact out-of-bounds behavior
+       * required by robustBufferAccess2 for native buffer accesses. Older
+       * Valhall revisions don't, so we emulate it in software (see
+       * valhall_lower_robust_buffer_access2() in panvk_vX_shader.c).
+       */
+      .robustBufferAccess2 = PAN_ARCH >= 9,
       .robustImageAccess2 = false,
       .nullDescriptor = PAN_ARCH >= 10,
 

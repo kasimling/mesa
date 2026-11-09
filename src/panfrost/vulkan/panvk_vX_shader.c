@@ -721,6 +721,144 @@ valhall_lower_get_ssbo_size(struct nir_builder *b,
    return true;
 }
 
+#if PAN_ARCH >= 9
+/**
+ * Load the size of the buffer descriptor referenced by \p index.
+ *
+ * Descriptors are 32-byte entries in the resource table, and the size of a
+ * mali_buffer descriptor sits at offset 4 (see the Buffer struct in the
+ * genxml definitions). \p index is the vec3 descriptor index emitted by the
+ * descriptor lowering pass, i.e. (handle, array_index, array_max) with the
+ * handle encoding the table in its top 8 bits.
+ */
+static nir_def *
+valhall_load_buf_desc_size(nir_builder *b, nir_def *index)
+{
+   nir_def *handle =
+      nir_iadd(b, nir_channel(b, index, 0), nir_channel(b, index, 1));
+   nir_def *table_idx = nir_ushr_imm(b, handle, 24);
+   nir_def *res_idx = nir_iand_imm(b, handle, BITFIELD_MASK(24));
+   nir_def *res_table = nir_ior_imm(b, table_idx, pan_res_handle(62, 0));
+   nir_def *desc_offset = nir_imul_imm(b, res_idx, PANVK_DESCRIPTOR_SIZE);
+
+   return nir_load_ubo(b, 1, 32, res_table, nir_iadd_imm(b, desc_offset, 4),
+                       .range = ~0u, .align_mul = PANVK_DESCRIPTOR_SIZE,
+                       .align_offset = 4);
+}
+
+/**
+ * Emulate Robust Buffer Access 2 guarantees for buffer accesses in software.
+ *
+ * robustBufferAccess2 requires that:
+ *
+ * - out-of-bounds loads return zero,
+ * - out-of-bounds stores and atomics don't modify any memory,
+ *
+ * where the checked range is the descriptor range rounded up to
+ * robustStorageBufferAccessSizeAlignment/robustUniformBufferAccessSizeAlignment
+ * bytes. Panvk already rounds the size stored in buffer descriptors to those
+ * alignments, so we can simply bound-check against the descriptor size.
+ *
+ * v11+ hardware does all of this on its own, but pre-v11 hardware only
+ * provides the weaker robustBufferAccess guarantees, so we have to insert
+ * the checks ourselves.
+ */
+static bool
+valhall_lower_robust_buffer_access2(nir_builder *b, nir_intrinsic_instr *intr,
+                                    void *data)
+{
+   const struct vk_pipeline_robustness_state *rs = data;
+   unsigned index_src, offset_src, access_size;
+   bool has_dest = true;
+
+   switch (intr->intrinsic) {
+   case nir_intrinsic_load_ubo:
+      if (rs->uniform_buffers !=
+          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+         return false;
+      index_src = 0;
+      offset_src = 1;
+      access_size = intr->def.num_components * (intr->def.bit_size / 8);
+      break;
+
+   case nir_intrinsic_load_ssbo:
+      if (rs->storage_buffers !=
+          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+         return false;
+      index_src = 0;
+      offset_src = 1;
+      access_size = intr->def.num_components * (intr->def.bit_size / 8);
+      break;
+
+   case nir_intrinsic_store_ssbo: {
+      if (rs->storage_buffers !=
+          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+         return false;
+      unsigned components = util_last_bit(nir_intrinsic_write_mask(intr));
+      index_src = 1;
+      offset_src = 2;
+      access_size = components * (nir_src_bit_size(intr->src[0]) / 8);
+      has_dest = false;
+      break;
+   }
+
+   case nir_intrinsic_ssbo_atomic:
+   case nir_intrinsic_ssbo_atomic_swap:
+      if (rs->storage_buffers !=
+          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+         return false;
+      index_src = 0;
+      offset_src = 1;
+      access_size = nir_src_bit_size(intr->src[2]) / 8;
+      break;
+
+   default:
+      return false;
+   }
+
+   nir_def *index = intr->src[index_src].ssa;
+
+   /* Only descriptor-based accesses need to be checked. Loads inserted by
+    * the descriptor lowering (descriptor tables, push constants) use a
+    * single-component index and are always in bounds. */
+   if (index->num_components == 1)
+      return false;
+
+   nir_def *offset = intr->src[offset_src].ssa;
+
+   b->cursor = nir_before_instr(&intr->instr);
+
+   nir_def *size = valhall_load_buf_desc_size(b, index);
+
+   /* Compute offset + access_size <= size without overflowing 32 bits. */
+   nir_def *in_bounds = nir_iand(
+      b, nir_uge(b, size, offset),
+      nir_uge(b, nir_isub(b, size, offset), nir_imm_int(b, access_size)));
+
+   /* Must be created before the if: it is used as the else source of the
+    * phi below, so it has to dominate the else block. */
+   nir_def *zero = NULL;
+   if (has_dest) {
+      /* Out-of-bounds loads must return zero, and the value returned by an
+       * out-of-bounds atomic is undefined. */
+      zero = nir_imm_zero(b, intr->def.num_components, intr->def.bit_size);
+   }
+
+   nir_push_if(b, in_bounds);
+   nir_instr *clone = nir_instr_clone(b->shader, &intr->instr);
+   nir_builder_instr_insert(b, clone);
+   nir_pop_if(b, NULL);
+
+   if (has_dest) {
+      nir_def_rewrite_uses(
+         &intr->def, nir_if_phi(b, &nir_instr_as_intrinsic(clone)->def, zero));
+   }
+
+   nir_instr_remove(&intr->instr);
+   return true;
+}
+#endif
+
 static bool
 valhall_lower_robust_store_ssbo(struct nir_builder *b,
                                 nir_intrinsic_instr *intr, void *data)
@@ -1029,8 +1167,26 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
     *
     * If the backend has store_global_bounded, stores are turned into that
     * first. The bounds check is then part of the instruction, and only
-    * atomics are left for the software checks. */
-   if (rs->storage_buffers != VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT) {
+    * atomics are left for the software checks.
+    *
+    * On pre-v11 hardware we emulate robustBufferAccess2 in software further
+    * down (see valhall_lower_robust_buffer_access2()), which handles loads,
+    * stores and atomics alike, so don't run the robustBufferAccess lowering
+    * when robustness2 is being emulated. */
+   const bool emulate_robust2 = PAN_ARCH >= 9 && PAN_ARCH < 11;
+   const bool emulate_robust2_storage =
+      emulate_robust2 &&
+      rs->storage_buffers ==
+         VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT;
+   const bool robust2_buffers =
+      rs->storage_buffers ==
+         VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT ||
+      rs->uniform_buffers ==
+         VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT;
+
+   if (rs->storage_buffers !=
+          VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT &&
+       !emulate_robust2_storage) {
       if (nir->options->has_store_global_bounded)
          NIR_PASS(_, nir, nir_shader_intrinsics_pass,
                   valhall_lower_robust_store_ssbo, nir_metadata_control_flow,
@@ -1042,6 +1198,14 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
    }
 
 #if PAN_ARCH >= 9
+   if (emulate_robust2 && robust2_buffers) {
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass,
+               valhall_lower_robust_buffer_access2, nir_metadata_none,
+               (void *)rs);
+      NIR_PASS(_, nir, nir_opt_constant_folding);
+      NIR_PASS(_, nir, nir_opt_dce);
+   }
+
    NIR_PASS(_, nir, nir_shader_intrinsics_pass, valhall_lower_get_ssbo_size,
             nir_metadata_control_flow, NULL);
    NIR_PASS(_, nir, nir_shader_instructions_pass, valhall_pack_buf_idx,
