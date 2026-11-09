@@ -698,6 +698,36 @@ is_robust_ssbo_intr(const nir_intrinsic_instr *intr, UNUSED const void *data)
    }
 }
 
+/* Robust Image Access 2 requires out-of-bounds image reads to return zeroes
+ * with (0, 0, 1) inserted for missing G/B/A components, and out-of-bounds
+ * writes and atomics to be discarded. That is the same behavior as the
+ * robustImageAccess feature, except that the alpha channel must always be 1
+ * for formats that don't provide one. nir_lower_robust_access() implements
+ * exactly that, so use it to do the bounds check in software for image
+ * reads/writes/atomics instead of relying on the hardware's out-of-bounds
+ * behavior.
+ *
+ * Only non-deref image intrinsics are handled here: this pass runs after
+ * panvk_per_arch(nir_lower_descriptors)(), which has already turned the
+ * deref forms into descriptor-index forms. Sampled images and texel buffer
+ * fetches are expressed as tex ops at this point and are left to the
+ * hardware, which already has to apply the view's format conversion to
+ * perform component substitution.
+ */
+static bool
+is_robust_image_intr(const nir_intrinsic_instr *intr, UNUSED const void *data)
+{
+   switch (intr->intrinsic) {
+   case nir_intrinsic_image_load:
+   case nir_intrinsic_image_store:
+   case nir_intrinsic_image_atomic:
+   case nir_intrinsic_image_atomic_swap:
+      return true;
+   default:
+      return false;
+   }
+}
+
 static bool
 valhall_lower_get_ssbo_size(struct nir_builder *b,
                             nir_intrinsic_instr *intr, void *data)
@@ -1147,6 +1177,17 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
 
    panvk_per_arch(nir_lower_descriptors)(nir, dev, rs, set_layout_count,
                                          set_layouts, state, desc_info);
+
+   /* Emulate Robust Image Access 2's out-of-bounds behavior in software when
+    * the pipeline asks for it. This has to run after the descriptor lowering
+    * so we only have to deal with non-deref image intrinsics. */
+   if (PAN_ARCH >= 9 &&
+       rs->images ==
+          VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_ROBUST_IMAGE_ACCESS_2_EXT) {
+      NIR_PASS(_, nir, nir_lower_robust_access, is_robust_image_intr, NULL);
+      NIR_PASS(_, nir, nir_opt_constant_folding);
+      NIR_PASS(_, nir, nir_opt_dce);
+   }
 
    NIR_PASS(_, nir, nir_lower_var_copies);
    NIR_PASS(_, nir, nir_lower_memcpy);

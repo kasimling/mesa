@@ -665,7 +665,16 @@ panvk_per_arch(get_physical_device_features)(
        * valhall_lower_robust_buffer_access2() in panvk_vX_shader.c).
        */
       .robustBufferAccess2 = PAN_ARCH >= 9,
-      .robustImageAccess2 = false,
+      /* Robust Image Access 2 only differs from Robust Image Access in that
+       * out-of-bounds reads must have their alpha channel forced to 1. Mali
+       * hardware applies the image's format conversion to out-of-bounds
+       * texel fetches (which returns zeroes) just like it does for in-bounds
+       * ones, so formats without an alpha channel already read back as
+       * (0, 0, 0, 1). We still lower the OOB checks in software on Valhall to
+       * not depend on that behavior (see is_robust_image_intr() in
+       * panvk_vX_shader.c).
+       */
+      .robustImageAccess2 = PAN_ARCH >= 9,
       .nullDescriptor = PAN_ARCH >= 10,
 
       /* VK_EXT_shader_tile_image */
