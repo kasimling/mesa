@@ -51,15 +51,6 @@ panvk_translate_sampler_address_mode(VkSamplerAddressMode mode)
    }
 }
 
-static enum mali_func
-panvk_translate_sampler_compare_func(const VkSamplerCreateInfo *pCreateInfo)
-{
-   if (!pCreateInfo->compareEnable)
-      return MALI_FUNC_NEVER;
-
-   return pan_flip_compare_func((enum mali_func)pCreateInfo->compareOp);
-}
-
 #if PAN_ARCH >= 10
 static enum mali_reduction_mode
 panvk_translate_reduction_mode(VkSamplerReductionMode reduction_mode)
@@ -100,21 +91,28 @@ panvk_afbc_reswizzle_border_color(VkClearColorValue *border_color, VkFormat fmt)
 }
 #endif
 
-static void
-panvk_sampler_fill_desc(const struct VkSamplerCreateInfo *info,
-                        struct mali_sampler_packed *desc,
-                        VkClearColorValue border_color,
-                        VkFilter min_filter, VkFilter mag_filter,
-                        VkSamplerReductionMode reduction_mode,
-                        VkSamplerCreateFlags flags)
+void
+panvk_per_arch(sampler_fill_desc_from_state)(
+   struct mali_sampler_packed *desc, const struct vk_sampler_state *state,
+   bool use_chroma)
 {
-   bool use_aniso = info->anisotropyEnable && info->maxAnisotropy > 1;
+   bool use_aniso = state->anisotropy_enable && state->max_anisotropy > 1;
+   VkFilter min_filter =
+      use_chroma ? state->ycbcr_conversion.chroma_filter : state->min_filter;
+   VkFilter mag_filter =
+      use_chroma ? state->ycbcr_conversion.chroma_filter : state->mag_filter;
+
+   VkClearColorValue border_color = state->border_color_value;
+#if PAN_ARCH == 7
+   panvk_afbc_reswizzle_border_color(&border_color, state->format);
+#endif
+
    pan_pack(desc, SAMPLER, cfg) {
       cfg.magnify_nearest = mag_filter == VK_FILTER_NEAREST;
       cfg.minify_nearest = min_filter == VK_FILTER_NEAREST;
       cfg.mipmap_mode =
-         panvk_translate_sampler_mipmap_mode(info->mipmapMode, use_aniso);
-      cfg.normalized_coordinates = !info->unnormalizedCoordinates;
+         panvk_translate_sampler_mipmap_mode(state->mipmap_mode, use_aniso);
+      cfg.normalized_coordinates = !state->unnormalized_coordinates;
       cfg.clamp_integer_array_indices = false;
 
       /* Normalized float texture coordinates are rounded to fixed-point
@@ -135,13 +133,13 @@ panvk_sampler_fill_desc(const struct VkSamplerCreateInfo *info,
           mag_filter == VK_FILTER_NEAREST)
          cfg.round_to_nearest_even = false;
 
-      cfg.lod_bias = info->mipLodBias;
-      cfg.minimum_lod = info->minLod;
-      cfg.maximum_lod = info->maxLod;
+      cfg.lod_bias = state->mip_lod_bias;
+      cfg.minimum_lod = state->min_lod;
+      cfg.maximum_lod = state->max_lod;
       cfg.wrap_mode_s =
-         panvk_translate_sampler_address_mode(info->addressModeU);
+         panvk_translate_sampler_address_mode(state->address_mode_u);
       cfg.wrap_mode_t =
-         panvk_translate_sampler_address_mode(info->addressModeV);
+         panvk_translate_sampler_address_mode(state->address_mode_v);
 
       /* "
        * When unnormalizedCoordinates is VK_TRUE, images the sampler is used
@@ -155,26 +153,30 @@ panvk_sampler_fill_desc(const struct VkSamplerCreateInfo *info,
        * that works for normalized_coordinates=false.
        */
       cfg.wrap_mode_r =
-         info->unnormalizedCoordinates
+         state->unnormalized_coordinates
             ? MALI_WRAP_MODE_CLAMP_TO_EDGE
-            : panvk_translate_sampler_address_mode(info->addressModeW);
+            : panvk_translate_sampler_address_mode(state->address_mode_w);
 
       cfg.seamless_cube_map =
-         (flags & VK_SAMPLER_CREATE_NON_SEAMLESS_CUBE_MAP_BIT_EXT) == 0;
+         (state->flags & VK_SAMPLER_CREATE_NON_SEAMLESS_CUBE_MAP_BIT_EXT) == 0;
 
-      cfg.compare_function = panvk_translate_sampler_compare_func(info);
+      cfg.compare_function =
+         !state->compare_enable
+            ? MALI_FUNC_NEVER
+            : pan_flip_compare_func((enum mali_func)state->compare_op);
       cfg.border_color_r = border_color.uint32[0];
       cfg.border_color_g = border_color.uint32[1];
       cfg.border_color_b = border_color.uint32[2];
       cfg.border_color_a = border_color.uint32[3];
 
       if (use_aniso) {
-         cfg.maximum_anisotropy = info->maxAnisotropy;
+         cfg.maximum_anisotropy = state->max_anisotropy;
          cfg.lod_algorithm = MALI_LOD_ALGORITHM_ANISOTROPIC;
       }
 
 #if PAN_ARCH >= 10
-      cfg.reduction_mode = panvk_translate_reduction_mode(reduction_mode);
+      cfg.reduction_mode =
+         panvk_translate_reduction_mode(state->reduction_mode);
 #endif
    }
 }
@@ -197,18 +199,11 @@ panvk_per_arch(CreateSampler)(VkDevice _device,
 
    STATIC_ASSERT(sizeof(sampler->descs[0]) >= pan_size(SAMPLER));
 
-   VkFormat fmt;
-   VkClearColorValue border_color =
-      vk_sampler_border_color_value(pCreateInfo, &fmt);
-
-#if PAN_ARCH == 7
-   panvk_afbc_reswizzle_border_color(&border_color, fmt);
-#endif
-
    sampler->desc_count = 1;
-   panvk_sampler_fill_desc(pCreateInfo, &sampler->descs[0], border_color,
-                           pCreateInfo->minFilter, pCreateInfo->magFilter,
-                           sampler->vk.reduction_mode, pCreateInfo->flags);
+   struct vk_sampler_state sampler_state;
+   vk_sampler_state_init(&sampler_state, pCreateInfo);
+   panvk_per_arch(sampler_fill_desc_from_state)(&sampler->descs[0],
+                                                &sampler_state, false);
 
    /* In order to support CONVERSION_SEPARATE_RECONSTRUCTION_FILTER_BIT,
     * we need multiple sampler planes: at minimum we will need one for
@@ -220,10 +215,8 @@ panvk_per_arch(CreateSampler)(VkDevice _device,
       if (pCreateInfo->magFilter != chroma_filter ||
           pCreateInfo->minFilter != chroma_filter) {
          sampler->desc_count = 2;
-         panvk_sampler_fill_desc(pCreateInfo, &sampler->descs[1],
-                                 border_color, chroma_filter, chroma_filter,
-                                 sampler->vk.reduction_mode,
-                                 pCreateInfo->flags);
+         panvk_per_arch(sampler_fill_desc_from_state)(&sampler->descs[1],
+                                                      &sampler_state, true);
       }
    }
 

@@ -14,6 +14,8 @@
 
 #include "vk_sampler.h"
 
+#include "panvk_macros.h"
+
 /* We use 2 sampler planes for YCbCr conversion with different filters for
  * the Y and CbCr components.
  */
@@ -24,6 +26,10 @@ struct panvk_sampler {
    struct mali_sampler_packed descs[PANVK_MAX_DESCS_PER_SAMPLER];
    uint8_t desc_count;
 };
+
+void panvk_per_arch(sampler_fill_desc_from_state)(
+   struct mali_sampler_packed *desc, const struct vk_sampler_state *state,
+   bool use_chroma);
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_sampler, vk.base, VkSampler,
                                VK_OBJECT_TYPE_SAMPLER)
