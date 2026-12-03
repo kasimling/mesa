@@ -174,11 +174,14 @@ lower_image_load(nir_builder *b, nir_intrinsic_instr *intr, unsigned arch)
 
    nir_def *packed = pack_image_coords(b, coords, msaa_idx, dim, image_array,
                                        arch);
-   nir_def *new_def =
-      nir_load_tex_pan(b, intr->num_components, intr->def.bit_size,
-                       packed, handle,
-                       .dest_type = nir_intrinsic_dest_type(intr),
-                       .access = nir_intrinsic_access(intr));
+
+   enum gl_access_qualifier access = nir_intrinsic_access(intr);
+   if (!nir_src_is_always_uniform(intr->src[0]))
+      access &= ~ACCESS_CAN_REORDER;
+
+   nir_def *new_def = nir_load_tex_pan(
+      b, intr->num_components, intr->def.bit_size, packed, handle,
+      .dest_type = nir_intrinsic_dest_type(intr), .access = access);
    nir_def_replace(&intr->def, new_def);
    return true;
 }
