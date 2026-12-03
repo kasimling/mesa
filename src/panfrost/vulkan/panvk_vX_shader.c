@@ -1145,13 +1145,14 @@ glsl_type_size(const struct glsl_type *type, bool bindless)
 
 static void
 panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
-                uint32_t set_layout_count,
-                struct vk_descriptor_set_layout *const *set_layouts,
-                const struct vk_pipeline_robustness_state *rs,
+                const struct vk_shader_compile_info *compile_info,
                 const struct vk_graphics_pipeline_state *state,
                 struct panvk_shader_desc_info *desc_info)
 {
    mesa_shader_stage stage = nir->info.stage;
+   struct vk_descriptor_set_layout *const *set_layouts = compile_info->set_layouts;
+   const uint32_t set_layout_count = compile_info->set_layout_count;
+   const struct vk_pipeline_robustness_state *rs = compile_info->robustness;
 
    NIR_PASS(_, nir, nir_opt_large_constants, NULL, 32);
 
@@ -1890,8 +1891,7 @@ panvk_compile_shader(struct panvk_device *dev,
          (next_stage_mask & (VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
                              VK_SHADER_STAGE_GEOMETRY_BIT));
 
-      panvk_lower_nir(dev, info->nir, info->set_layout_count,
-                      info->set_layouts, info->robustness,
+      panvk_lower_nir(dev, info->nir, info,
                       state, &shader->desc_info);
 
       STATIC_ASSERT(PANVK_VS_VARIANT_HW == 0);
@@ -2003,8 +2003,7 @@ panvk_compile_shader(struct panvk_device *dev,
 
       nir_shader *main = info->nir;
 
-      panvk_lower_nir(dev, main, info->set_layout_count,
-                      info->set_layouts, info->robustness,
+      panvk_lower_nir(dev, main, info,
                       state, &shader->desc_info);
 
       nir_assign_io_var_locations(main, nir_var_shader_in);
@@ -2114,8 +2113,8 @@ panvk_compile_shader(struct panvk_device *dev,
       /* VS (if known) decides the memory layout */
       inputs.varying_layout = vs_varying_layout;
 
-      panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
-                      info->robustness, state, &shader->desc_info);
+      panvk_lower_nir(dev, nir, info,
+                      state, &shader->desc_info);
 
       nir_assign_io_var_locations(nir, nir_var_shader_out);
       panvk_lower_nir_io(nir);
@@ -2159,8 +2158,8 @@ panvk_compile_shader(struct panvk_device *dev,
 
       nir_shader *nir = info->nir;
 
-      panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
-                      info->robustness, state, &shader->desc_info);
+      panvk_lower_nir(dev, nir, info,
+                      state, &shader->desc_info);
       variant->own_bin = true;
 
       result = panvk_compile_nir(dev, nir, info->internal_flags,
