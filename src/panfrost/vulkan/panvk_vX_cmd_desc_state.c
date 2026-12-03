@@ -222,7 +222,7 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
 {
    uint32_t first_unused_set = util_last_bit(desc_info->used_set_mask);
    uint32_t res_count =
-      ALIGN_POT(1 + first_unused_set, MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
+      ALIGN_POT(PANVK_USER_SET_0 + first_unused_set, MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
    struct pan_ptr ptr =
       panvk_cmd_alloc_desc_array(cmdbuf, res_count * repeat_count, RESOURCE);
    if (!ptr.gpu)
@@ -236,7 +236,7 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
       /* First entry is the driver set table, where we store the vertex
        * attributes, the dummy sampler, the dynamic buffers and the vertex
        * buffers. */
-      pan_pack(&res_table[0], RESOURCE, cfg) {
+      pan_pack(&res_table[PANVK_DRIVER_SET], RESOURCE, cfg) {
          cfg.address = drv_set_addr;
          cfg.size = shader_desc_state->driver_set.size;
          cfg.contains_descriptors = cfg.size > 0;
@@ -246,7 +246,7 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
          const struct panvk_descriptor_table *table =
             &desc_state->user_descriptor_tables[i];
 
-         pan_pack(&res_table[i + 1], RESOURCE, cfg) {
+         pan_pack(&res_table[PANVK_USER_SET_0 + i], RESOURCE, cfg) {
             if (desc_info->used_set_mask & BITFIELD_BIT(i)) {
                cfg.address = table->dev_addr;
                cfg.contains_descriptors = true;
@@ -258,7 +258,7 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
             }
          }
       }
-      for (uint32_t i = first_unused_set + 1; i < res_count; i++) {
+      for (uint32_t i = first_unused_set + PANVK_USER_SET_0; i < res_count; i++) {
          pan_pack(&res_table[i], RESOURCE, cfg) {
             cfg.address = 0;
             cfg.contains_descriptors = false;

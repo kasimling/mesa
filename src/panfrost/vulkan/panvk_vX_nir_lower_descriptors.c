@@ -10,6 +10,7 @@
  */
 
 #include "panvk_device.h"
+#include "panvk_cmd_desc_state.h"
 #include "panvk_image.h"
 #include "panvk_sampler.h"
 #include "panvk_shader.h"
@@ -199,11 +200,10 @@ shader_desc_idx(uint32_t set, uint32_t binding,
       &set_layout->bindings[binding];
 
    /* On Valhall, all non-dynamic descriptors are accessed directly through
-    * their set. The vertex attribute table always comes first, so we always
-    * offset user sets by one if we're dealing with a vertex shader. */
+    * their set. */
    if (PAN_ARCH >= 9 && !vk_descriptor_type_is_dynamic(bind_layout->type)) {
       uint32_t subdesc_idx = get_subdesc_idx(bind_layout, element, subdesc);
-      return pan_res_handle(set + 1, bind_layout->desc_idx + subdesc_idx);
+      return pan_res_handle(PANVK_USER_SET_0 + set, bind_layout->desc_idx + subdesc_idx);
    }
 
    /* On Bifrost, the SSBO descriptors are read directly from the set. */
@@ -271,7 +271,7 @@ shader_desc_idx(uint32_t set, uint32_t binding,
 #else
    /* Dynamic buffers are pushed directly in the resource tables, after all
     * sets. */
-   idx = pan_res_handle(0, ctx->desc_info.dyn_bufs_start + idx);
+   idx = pan_res_handle(PANVK_DRIVER_SET, ctx->desc_info.dyn_bufs_start + idx);
 #endif
 
    return idx;
@@ -624,10 +624,9 @@ load_resource_deref_desc(nir_builder *b, nir_deref_instr *deref,
                           nir_iadd(b, set_base_addr, nir_u2u64(b, set_offset)),
                           .align_mul = desc_align);
 #else
-   /* note that user sets start from index 1 */
    return nir_load_ubo(
       b, num_components, bit_size,
-      pan_nir_res_handle(b, VALHALL_RESOURCE_TABLE_IDX, set + 1, NULL),
+      pan_nir_res_handle(b, VALHALL_RESOURCE_TABLE_IDX, PANVK_USER_SET_0 + set, NULL),
       set_offset, .range = ~0u, .align_mul = PANVK_DESCRIPTOR_SIZE,
       .align_offset = desc_offset);
 #endif
@@ -1310,7 +1309,7 @@ create_copy_table(nir_shader *nir, struct lower_desc_ctx *ctx)
    default:
       UNREACHABLE("unexpected stage");
    }
-   desc_info->dummy_sampler_handle = pan_res_handle(0, dummy_sampler_idx);
+   desc_info->dummy_sampler_handle = pan_res_handle(PANVK_DRIVER_SET, dummy_sampler_idx);
 
    copy_count = desc_info->dyn_bufs.count;
 #endif
@@ -1538,8 +1537,7 @@ lower_iubs_to_ubo_loads(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
    b->cursor = nir_before_instr(&intrin->instr);
 
    nir_def *iub_table_idx = nir_vec3(
-      /* user sets start from index 1 */
-      b, pan_nir_res_handle(b, VALHALL_RESOURCE_TABLE_IDX, set + 1, NULL),
+      b, pan_nir_res_handle(b, VALHALL_RESOURCE_TABLE_IDX, PANVK_USER_SET_0 + set, NULL),
       nir_imm_int(b, 0),
       nir_imm_int(b, layout->desc_idx * PANVK_DESCRIPTOR_SIZE));
 

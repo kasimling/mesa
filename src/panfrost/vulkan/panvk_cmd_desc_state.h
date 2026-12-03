@@ -62,6 +62,20 @@ struct panvk_descriptor_table {
    uint32_t desc_count;
 };
 
+enum panvk_srt_entry_mapping {
+   PANVK_DRIVER_SET = 0,
+   PANVK_USER_SET_0,
+   PANVK_RESOURCE_HEAP = PANVK_USER_SET_0,
+   PANVK_USER_SET_1,
+   PANVK_SAMPLER_HEAP = PANVK_USER_SET_1,
+   PANVK_USER_SET_2,
+   PANVK_EMBEDDED_SAMPLER_HEAP = PANVK_USER_SET_2,
+   PANVK_USER_SET_3,
+   PANVK_USER_SET_4,
+   PANVK_USER_SET_5,
+   PANVK_USER_SET_6,
+};
+
 enum panvk_descriptor_model {
    PANVK_DESCRIPTOR_MODEL_SETS,
    PANVK_DESCRIPTOR_MODEL_BUFFERS

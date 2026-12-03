@@ -313,7 +313,7 @@ emit_vs_attrib(struct panvk_cmd_buffer *cmdbuf,
          cfg.offset += cmdbuf->state.gfx.vi.base_instance * stride;
 
       cfg.format = GENX(pan_format_from_pipe_format)(f)->hw;
-      cfg.table = 0;
+      cfg.table = PANVK_DRIVER_SET;
       cfg.buffer_index = buf_idx;
       cfg.stride = stride;
       if (!per_instance) {
