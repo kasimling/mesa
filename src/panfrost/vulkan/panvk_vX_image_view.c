@@ -470,3 +470,80 @@ panvk_per_arch(DestroyImageView)(VkDevice _device, VkImageView _view,
    panvk_pool_free_mem(&view->mem);
    vk_image_view_destroy(&device->vk, pAllocator, &view->vk);
 }
+
+struct panvk_image_view_cache_key {
+   struct vk_image_view view;
+   VkFormat astc_decode_mode;
+   VkBool32 has_conversion;
+   struct vk_ycbcr_conversion_state conversion;
+};
+DERIVE_HASH_TABLE(panvk_image_view_cache_key)
+
+VkResult
+panvk_per_arch(image_get_cached_view)(VkDevice _device,
+                                      struct panvk_image *image,
+                                      const VkImageViewCreateInfo *create_info,
+                                      struct panvk_image_view **view)
+{
+   VK_FROM_HANDLE(panvk_device, device, _device);
+
+   struct panvk_image_view_cache_key view_key;
+   memset(&view_key, 0, sizeof(view_key));
+
+   /* we only use this as a collection of view info, so clean-up immediately */
+   vk_image_view_init(&device->vk, &view_key.view, create_info);
+   vk_image_view_finish(&view_key.view);
+
+   const VkImageViewASTCDecodeModeEXT *astc_decode =
+      vk_find_struct_const(create_info->pNext, IMAGE_VIEW_ASTC_DECODE_MODE_EXT);
+   if (astc_decode)
+      view_key.astc_decode_mode = astc_decode->decodeMode;
+
+   const VkSamplerYcbcrConversionInfo *ycbcr_conversion =
+      vk_find_struct_const(create_info->pNext, SAMPLER_YCBCR_CONVERSION_INFO);
+   if (ycbcr_conversion && ycbcr_conversion->conversion != VK_NULL_HANDLE) {
+      VK_FROM_HANDLE(vk_ycbcr_conversion, ycbcr_vk,
+                     ycbcr_conversion->conversion);
+      view_key.conversion = ycbcr_vk->state;
+      view_key.has_conversion = true;
+   }
+
+   VkResult result = VK_SUCCESS;
+   simple_mtx_lock(&image->view_cache_mutex);
+
+   if (image->view_cache == NULL) {
+      image->view_cache = panvk_image_view_cache_key_table_create(NULL);
+      if (image->view_cache == NULL) {
+         simple_mtx_unlock(&image->view_cache_mutex);
+         return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+   }
+
+   const struct hash_entry *cached_view =
+      _mesa_hash_table_search(image->view_cache, &view_key);
+   if (cached_view) {
+      *view = (struct panvk_image_view *)cached_view->data;
+   } else {
+      VkImageView new_view;
+      result = (panvk_per_arch(CreateImageView))(_device, create_info, NULL,
+                                                 &new_view);
+      if (result != VK_SUCCESS) {
+         simple_mtx_unlock(&image->view_cache_mutex);
+         return result;
+      }
+
+      *view = (struct panvk_image_view *)new_view;
+
+      void *key_copy =
+         ralloc_memdup(image->view_cache, &view_key, sizeof(view_key));
+      if (key_copy == NULL ||
+          _mesa_hash_table_insert(image->view_cache, key_copy, *view) == NULL) {
+         ralloc_free(key_copy);
+         panvk_per_arch(DestroyImageView)(_device, new_view, NULL);
+         result = panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+   }
+   simple_mtx_unlock(&image->view_cache_mutex);
+
+   return result;
+}

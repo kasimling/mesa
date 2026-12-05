@@ -158,6 +158,8 @@ panvk_android_create_gralloc_image(VkDevice device,
          return panvk_error(device, result);
       }
 
+      simple_mtx_init(&img->view_cache_mutex, mtx_plain);
+
       *pImage = panvk_image_to_handle(img);
       return VK_SUCCESS;
    }
@@ -171,6 +173,8 @@ panvk_android_create_gralloc_image(VkDevice device,
       vk_image_destroy(&dev->vk, pAllocator, &img->vk);
       return panvk_error(device, result);
    }
+
+   simple_mtx_init(&img->view_cache_mutex, mtx_plain);
 
    VkImage img_handle = panvk_image_to_handle(img);
    result = vk_android_import_anb(&dev->vk, &create_info, pAllocator, &img->vk);

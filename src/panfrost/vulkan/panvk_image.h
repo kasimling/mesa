@@ -51,6 +51,10 @@ struct panvk_image {
 
    /* Whether this image is part of a WSI swapchain. */
    bool wsi_swapchain_image;
+
+   /* imageview cache for descriptor heaps */
+   struct hash_table *view_cache;
+   simple_mtx_t view_cache_mutex;
 };
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,

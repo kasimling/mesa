@@ -24,6 +24,7 @@
 #include "panvk_physical_device.h"
 
 #include "drm-uapi/drm_fourcc.h"
+#include "util/hash_table.h"
 #include "util/u_atomic.h"
 #include "util/u_debug.h"
 #include "util/u_drm.h"
@@ -890,6 +891,8 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
        VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT)
       create_ms_images(dev, image, pCreateInfo, pAllocator);
 
+   simple_mtx_init(&image->view_cache_mutex, mtx_plain);
+
    *pImage = panvk_image_to_handle(image);
    return VK_SUCCESS;
 
@@ -912,6 +915,16 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
 
    if (!image)
       return;
+
+   if (image->view_cache) {
+      hash_table_foreach_remove(image->view_cache, view)
+      {
+         device->vk.dispatch_table.DestroyImageView(
+            _device, (VkImageView)view->data, NULL);
+      }
+      _mesa_hash_table_destroy(image->view_cache, NULL);
+   }
+   simple_mtx_destroy(&image->view_cache_mutex);
 
    if (image->vk.create_flags &
        VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT) {

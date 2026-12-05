@@ -76,4 +76,8 @@ static_assert(offsetof(struct panvk_image_view, descs.zs.tex) ==
                        offsetof(struct panvk_image_view, descs.tex),
               "ZS texture descriptor must alias with color texture descriptor");
 
+VkResult panvk_per_arch(image_get_cached_view)(
+   VkDevice _device, struct panvk_image *image,
+   const VkImageViewCreateInfo *create_info, struct panvk_image_view **view);
+
 #endif
