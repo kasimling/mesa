@@ -78,7 +78,8 @@ enum panvk_srt_entry_mapping {
 
 enum panvk_descriptor_model {
    PANVK_DESCRIPTOR_MODEL_SETS,
-   PANVK_DESCRIPTOR_MODEL_BUFFERS
+   PANVK_DESCRIPTOR_MODEL_BUFFERS,
+   PANVK_DESCRIPTOR_MODEL_HEAPS
 };
 
 struct panvk_descriptor_state {

@@ -242,6 +242,33 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
          cfg.contains_descriptors = cfg.size > 0;
       }
 
+      if (desc_state->active_model == PANVK_DESCRIPTOR_MODEL_HEAPS) {
+         pan_pack(&res_table[PANVK_RESOURCE_HEAP], RESOURCE, cfg) {
+            cfg.contains_descriptors = true;
+            cfg.address = desc_state->user_descriptor_tables[0].dev_addr;
+            cfg.size = desc_state->user_descriptor_tables[0].desc_count *
+                       PANVK_DESCRIPTOR_SIZE;
+         }
+         pan_pack(&res_table[PANVK_SAMPLER_HEAP], RESOURCE, cfg) {
+            cfg.contains_descriptors = true;
+            cfg.address = desc_state->user_descriptor_tables[1].dev_addr;
+            cfg.size = desc_state->user_descriptor_tables[1].desc_count *
+                       PANVK_DESCRIPTOR_SIZE;
+         }
+         if (desc_info->embedded_sampler_desc_count > 0) {
+            pan_pack(&res_table[PANVK_EMBEDDED_SAMPLER_HEAP], RESOURCE, cfg) {
+               cfg.contains_descriptors = true;
+               cfg.address =
+                  panvk_priv_mem_dev_addr(desc_info->embedded_sampler_mem);
+               cfg.size = desc_info->embedded_sampler_desc_count *
+                          PANVK_DESCRIPTOR_SIZE;
+            }
+         }
+
+         res_table += res_count;
+         continue;
+      }
+
       for (uint32_t i = 0; i < first_unused_set; i++) {
          const struct panvk_descriptor_table *table =
             &desc_state->user_descriptor_tables[i];
@@ -303,6 +330,10 @@ push_desc_set_manage_mem_and_bind(
    const struct panvk_descriptor_set_layout *set_layout, uint32_t slot)
 {
    struct panvk_push_set *push_set = &desc->push_set;
+
+   /* push sets invalidate heaps, but not buffers. */
+   if (desc->active_model == PANVK_DESCRIPTOR_MODEL_HEAPS)
+      desc->active_model = PANVK_DESCRIPTOR_MODEL_SETS;
 
    const bool same_slot_and_count =
       push_set->slot == slot &&
@@ -580,4 +611,54 @@ panvk_per_arch(CmdBindDescriptorBufferEmbeddedSamplers2EXT)(
          return;
       }
    }
+}
+
+static void
+bind_heap(struct panvk_descriptor_state *desc_state, bool sampler,
+          VkDeviceAddressRangeEXT heap_range)
+{
+   desc_state->active_model = PANVK_DESCRIPTOR_MODEL_HEAPS;
+   desc_state->user_descriptor_tables[sampler ? 1 : 0].dev_addr =
+      heap_range.address;
+   desc_state->user_descriptor_tables[sampler ? 1 : 0].desc_count =
+      DIV_ROUND_UP(heap_range.size, PANVK_DESCRIPTOR_SIZE);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+panvk_per_arch(CmdBindResourceHeapEXT)(VkCommandBuffer commandBuffer,
+                                       const VkBindHeapInfoEXT *pBindInfo)
+{
+   struct panvk_cmd_buffer *cmd = panvk_cmd_buffer_from_handle(commandBuffer);
+   bind_heap(&cmd->state.gfx.desc_state, false, pBindInfo->heapRange);
+   bind_heap(&cmd->state.compute.desc_state, false, pBindInfo->heapRange);
+   gfx_state_set_dirty(cmd, DESC_STATE);
+   compute_state_set_dirty(cmd, DESC_STATE);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+panvk_per_arch(CmdBindSamplerHeapEXT)(VkCommandBuffer commandBuffer,
+                                      const VkBindHeapInfoEXT *pBindInfo)
+{
+   struct panvk_cmd_buffer *cmd = panvk_cmd_buffer_from_handle(commandBuffer);
+   bind_heap(&cmd->state.gfx.desc_state, true, pBindInfo->heapRange);
+   bind_heap(&cmd->state.compute.desc_state, true, pBindInfo->heapRange);
+   gfx_state_set_dirty(cmd, DESC_STATE);
+   compute_state_set_dirty(cmd, DESC_STATE);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+panvk_per_arch(CmdPushDataEXT)(VkCommandBuffer commandBuffer,
+                               const VkPushDataInfoEXT *pPushDataInfo)
+{
+   struct panvk_cmd_buffer *cmd = panvk_cmd_buffer_from_handle(commandBuffer);
+
+   memcpy((uint8_t *)cmd->state.push_constants.data + pPushDataInfo->offset,
+          pPushDataInfo->data.address, pPushDataInfo->data.size);
+
+   gfx_state_set_dirty(cmd, VS_PUSH_UNIFORMS);
+   gfx_state_set_dirty(cmd, TCS_PUSH_UNIFORMS);
+   gfx_state_set_dirty(cmd, TES_PUSH_UNIFORMS);
+   gfx_state_set_dirty(cmd, GS_PUSH_UNIFORMS);
+   gfx_state_set_dirty(cmd, FS_PUSH_UNIFORMS);
+   compute_state_set_dirty(cmd, PUSH_UNIFORMS);
 }

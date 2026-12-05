@@ -373,7 +373,9 @@ add_memory_dependency(struct panvk_cache_flush_info *cache_flush,
       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
       VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT |
       VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT |
-      VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT;
+      VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT |
+      VK_ACCESS_2_RESOURCE_HEAP_READ_BIT_EXT |
+      VK_ACCESS_2_SAMPLER_HEAP_READ_BIT_EXT;
 
    /* visibility op */
    if (dst_access & ro_l1_access)
@@ -1049,6 +1051,22 @@ panvk_per_arch(BeginCommandBuffer)(VkCommandBuffer commandBuffer,
 
       if (cond_info && cond_info->conditionalRenderingEnable)
          cmdbuf->state.cond_render.inherited = true;
+
+      const VkCommandBufferInheritanceDescriptorHeapInfoEXT *heap_info =
+         vk_find_struct_const(
+            pBeginInfo->pInheritanceInfo->pNext,
+            COMMAND_BUFFER_INHERITANCE_DESCRIPTOR_HEAP_INFO_EXT);
+
+      if (heap_info) {
+         if (heap_info->pResourceHeapBindInfo != NULL) {
+            panvk_per_arch(CmdBindResourceHeapEXT)(
+               commandBuffer, heap_info->pResourceHeapBindInfo);
+         }
+         if (heap_info->pSamplerHeapBindInfo != NULL) {
+            panvk_per_arch(CmdBindSamplerHeapEXT)(
+               commandBuffer, heap_info->pSamplerHeapBindInfo);
+         }
+      }
    }
 
    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
@@ -1069,10 +1087,24 @@ panvk_cmd_invalidate_state(struct panvk_cmd_buffer *cmdbuf)
     *    buffers."
     *
     * We need to reset everything EXCEPT the render pass state.
+    * The heap state also needs to be preserved with EXT_descriptor_heaps.
     */
    struct panvk_rendering_state render_save = cmdbuf->state.gfx.render;
+   bool uses_heaps =
+      cmdbuf->state.gfx.desc_state.active_model == PANVK_DESCRIPTOR_MODEL_HEAPS;
+   struct panvk_descriptor_table heaps[2] = {
+      cmdbuf->state.gfx.desc_state.user_descriptor_tables[0],
+      cmdbuf->state.gfx.desc_state.user_descriptor_tables[1],
+   };
+
    memset(&cmdbuf->state.gfx, 0, sizeof(cmdbuf->state.gfx));
    cmdbuf->state.gfx.render = render_save;
+
+   if (uses_heaps) {
+      cmdbuf->state.gfx.desc_state.user_descriptor_tables[0] = heaps[0];
+      cmdbuf->state.gfx.desc_state.user_descriptor_tables[1] = heaps[1];
+      cmdbuf->state.gfx.desc_state.active_model = PANVK_DESCRIPTOR_MODEL_HEAPS;
+   }
 
    vk_dynamic_graphics_state_dirty_all(&cmdbuf->vk.dynamic_graphics_state);
    gfx_state_set_all_dirty(cmdbuf);
