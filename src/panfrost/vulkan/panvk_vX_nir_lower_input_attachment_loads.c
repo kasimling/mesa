@@ -1,5 +1,6 @@
 /*
  * Copyright © 2021 Collabora Ltd.
+ * Copyright © 2026 Arm Ltd.
  *
  * Derived from tu_shader.c which is:
  * Copyright © 2019 Google LLC
@@ -82,33 +83,34 @@ lower_input_attachment_load(nir_builder *b, nir_intrinsic_instr *intr,
 {
    struct panvk_lower_input_attachment_load_ctx *ctx = data;
 
-   if (intr->intrinsic != nir_intrinsic_image_deref_input_attachment_load &&
+   const bool color_load =
+      intr->intrinsic == nir_intrinsic_image_deref_input_attachment_load ||
+      intr->intrinsic == nir_intrinsic_image_heap_input_attachment_load;
+   if (!color_load &&
        intr->intrinsic != nir_intrinsic_image_deref_depth_input_attachment_load &&
-       intr->intrinsic != nir_intrinsic_image_deref_stencil_input_attachment_load)
+       intr->intrinsic != nir_intrinsic_image_heap_depth_input_attachment_load &&
+       intr->intrinsic != nir_intrinsic_image_deref_stencil_input_attachment_load &&
+       intr->intrinsic != nir_intrinsic_image_heap_stencil_input_attachment_load)
       return false;
-
-   nir_deref_instr *deref = nir_src_as_deref(intr->src[0]);
 
    b->cursor = nir_before_instr(&intr->instr);
 
    uint32_t index_imm = 0, range = 1;
    nir_def *index_ssa = NULL;
-   if (deref->deref_type == nir_deref_type_array) {
-      nir_deref_instr *parent = nir_deref_instr_parent(deref);
-      if (nir_src_is_const(deref->arr.index)) {
-         index_imm = nir_src_as_uint(deref->arr.index);
+   uint32_t base_idx = 0;
+
+   if (color_load) {
+      base_idx = nir_intrinsic_base(intr) + 1;
+      nir_src element = intr->src[3];
+
+      if (nir_src_is_const(element)) {
+         index_imm = nir_src_as_uint(element);
       } else {
-         index_ssa = deref->arr.index.ssa;
-         range = glsl_array_size(parent->type);
+         index_ssa = element.ssa;
+         range = nir_intrinsic_range(intr);
       }
-      deref = parent;
    }
 
-   assert(deref->deref_type == nir_deref_type_var);
-   nir_variable *var = deref->var;
-
-   const unsigned base_idx =
-      var->data.index != NIR_VARIABLE_NO_INDEX ? var->data.index + 1 : 0;
    index_imm += base_idx;
    index_ssa = index_ssa ?
       nir_iadd_imm(b, index_ssa, base_idx) : nir_imm_int(b, index_imm);
@@ -116,7 +118,8 @@ lower_input_attachment_load(nir_builder *b, nir_intrinsic_instr *intr,
    nir_alu_type dest_type = nir_intrinsic_dest_type(intr);
 
    /* Zero means variable array. */
-   range = range == 0 ? 9 - index_imm : range;
+   if (range == 0)
+      range = (MAX_PER_STAGE_INPUT_ATTACHMENTS + 1) - index_imm;
    ctx->input_attachment_read |= BITFIELD_RANGE(index_imm, range);
 
    nir_def *target = nir_load_input_attachment_target_pan(b, index_ssa);
