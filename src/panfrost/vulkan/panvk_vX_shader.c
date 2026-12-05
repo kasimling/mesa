@@ -1102,6 +1102,7 @@ lower_load_push_consts(nir_shader *nir, struct panvk_shader_variant *shader)
 struct lower_ycbcr_state {
    uint32_t set_layout_count;
    struct vk_descriptor_set_layout *const *set_layouts;
+   const struct vk_sampler_state *embedded_samplers;
 };
 
 static const struct vk_ycbcr_conversion_state *
@@ -1109,6 +1110,15 @@ lookup_ycbcr_conversion(const void *_state, uint32_t set,
                         uint32_t binding, uint32_t array_index)
 {
    const struct lower_ycbcr_state *state = _state;
+
+   if (set == VK_NIR_YCBCR_SET_IMMUTABLE_SAMPLERS) {
+      return panvk_image_use_yuv_tex(
+                PAN_ARCH,
+                state->embedded_samplers[binding].ycbcr_conversion.format)
+                ? NULL
+                : &state->embedded_samplers[binding].ycbcr_conversion;
+   }
+
    assert(set < state->set_layout_count);
    assert(state->set_layouts[set] != NULL);
    const struct panvk_descriptor_set_layout *set_layout =
@@ -1170,7 +1180,9 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
    const struct lower_ycbcr_state ycbcr_state = {
       .set_layout_count = set_layout_count,
       .set_layouts = set_layouts,
+      .embedded_samplers = compile_info->embedded_samplers,
    };
+
    NIR_PASS(_, nir, nir_vk_lower_ycbcr_tex, lookup_ycbcr_conversion,
             &ycbcr_state);
 
@@ -1179,6 +1191,12 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
     */
    if (PAN_ARCH < 9)
       NIR_PASS(_, nir, pan_nir_lower_image_ms);
+
+#if PAN_ARCH >= 9
+   if (compile_info->flags & VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT)
+      panvk_per_arch(nir_lower_descriptor_heaps)(nir, dev, compile_info,
+                                                 desc_info);
+#endif
 
    panvk_per_arch(nir_lower_descriptors)(nir, dev, rs, set_layout_count,
                                          set_layouts, state, desc_info);
@@ -1728,6 +1746,8 @@ panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
 
 #if PAN_ARCH < 9
    panvk_pool_free_mem(&shader->desc_info.others.map);
+#else
+   panvk_pool_free_mem(&shader->desc_info.embedded_sampler_mem);
 #endif
 
    vk_shader_free(vk_dev, pAllocator, &shader->vk);
@@ -1828,6 +1848,50 @@ panvk_alloc_shader(struct panvk_device *dev, mesa_shader_stage stage,
 }
 
 static VkResult
+prepare_embedded_sampler_storage(struct panvk_device *dev,
+                                 struct panvk_shader *shader,
+                                 struct vk_shader_compile_info *info)
+{
+   /* walk through the embedded samplers to see if any of them are ycbcr, as
+    * this changes our layout */
+   bool use_ycbcr = false;
+   for (uint32_t s = 0; s < info->embedded_sampler_count; s++) {
+      if (info->embedded_samplers[s].has_ycbcr_conversion) {
+         use_ycbcr = true;
+         break;
+      }
+   }
+   shader->desc_info.has_ycbcr_embedded_samplers = use_ycbcr;
+   shader->desc_info.embedded_sampler_desc_count =
+      info->embedded_sampler_count * (use_ycbcr ? 2 : 1);
+   struct panvk_pool_alloc_info alloc_info = {
+      .alignment = PANVK_DESCRIPTOR_SIZE,
+      .size =
+         shader->desc_info.embedded_sampler_desc_count * PANVK_DESCRIPTOR_SIZE,
+   };
+   shader->desc_info.embedded_sampler_mem =
+      panvk_pool_alloc_mem(&dev->mempools.rw, alloc_info);
+   if (!panvk_priv_mem_check_alloc(shader->desc_info.embedded_sampler_mem))
+      return panvk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+
+   struct mali_sampler_packed *embedded_samplers_cpu =
+      panvk_priv_mem_host_addr(shader->desc_info.embedded_sampler_mem);
+
+   for (uint32_t s = 0; s < info->embedded_sampler_count; s++) {
+      panvk_per_arch(sampler_fill_desc_from_state)(
+         &embedded_samplers_cpu[s * (use_ycbcr ? 2 : 1)],
+         &info->embedded_samplers[s], false);
+      if (use_ycbcr)
+         panvk_per_arch(sampler_fill_desc_from_state)(
+            &embedded_samplers_cpu[s * 2 + 1], &info->embedded_samplers[s],
+            true);
+   }
+   panvk_priv_mem_flush(shader->desc_info.embedded_sampler_mem, 0,
+                        alloc_info.size);
+   return VK_SUCCESS;
+}
+
+static VkResult
 panvk_compile_shader(struct panvk_device *dev,
                      struct vk_shader_compile_info *info,
                      const struct vk_graphics_pipeline_state *state,
@@ -1853,6 +1917,16 @@ panvk_compile_shader(struct panvk_device *dev,
       robust_modes |= nir_var_mem_ubo;
    if (info->robustness->storage_buffers != VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT)
       robust_modes |= nir_var_mem_ssbo;
+
+   bool uses_descriptor_heaps =
+      info->flags & VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT;
+   if (uses_descriptor_heaps && info->embedded_sampler_count > 0) {
+      result = prepare_embedded_sampler_storage(dev, shader, info);
+      if (result != VK_SUCCESS) {
+         panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+         return result;
+      }
+   }
 
    struct pan_compile_inputs inputs = {
       .arch = PAN_ARCH,
@@ -2401,6 +2475,24 @@ shader_desc_info_deserialize(struct panvk_device *dev,
                    sizeof(*shader->desc_info.dyn_bufs.map) *
                       shader->desc_info.dyn_bufs.count);
    shader->desc_info.fs_varying_attr_desc_count = blob_read_uint32(blob);
+
+   shader->desc_info.embedded_sampler_desc_count = blob_read_uint32(blob);
+   if (shader->desc_info.embedded_sampler_desc_count > 0) {
+      size_t samplers_size =
+         (size_t)shader->desc_info.embedded_sampler_desc_count *
+         PANVK_DESCRIPTOR_SIZE;
+      if (samplers_size > (2 * MAX_PER_SET_SAMPLERS * PANVK_DESCRIPTOR_SIZE))
+         return panvk_error(shader, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+
+      const void *sampler_data = blob_read_bytes(blob, samplers_size);
+      if (!sampler_data)
+         return panvk_error(shader, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+
+      shader->desc_info.embedded_sampler_mem = panvk_pool_upload_aligned(
+         &dev->mempools.rw, sampler_data, samplers_size, PANVK_DESCRIPTOR_SIZE);
+      if (!panvk_priv_mem_check_alloc(shader->desc_info.embedded_sampler_mem))
+         return panvk_error(shader, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   }
 #endif
 
    return VK_SUCCESS;
@@ -2603,6 +2695,13 @@ shader_desc_info_serialize(struct blob *blob,
                     sizeof(*shader->desc_info.dyn_bufs.map) *
                        shader->desc_info.dyn_bufs.count);
    blob_write_uint32(blob, shader->desc_info.fs_varying_attr_desc_count);
+   blob_write_uint32(blob, shader->desc_info.embedded_sampler_desc_count);
+   if (shader->desc_info.embedded_sampler_desc_count) {
+      blob_write_bytes(
+         blob, panvk_priv_mem_host_addr(shader->desc_info.embedded_sampler_mem),
+         (size_t)shader->desc_info.embedded_sampler_desc_count *
+            PANVK_DESCRIPTOR_SIZE);
+   }
 #endif
 }
 

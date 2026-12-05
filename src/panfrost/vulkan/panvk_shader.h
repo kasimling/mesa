@@ -401,6 +401,10 @@ struct panvk_shader_fau_info {
 struct panvk_shader_desc_info {
    uint32_t used_set_mask;
 
+   struct panvk_priv_mem embedded_sampler_mem;
+   uint32_t embedded_sampler_desc_count;
+   bool has_ycbcr_embedded_samplers;
+
 #if PAN_ARCH < 9
    struct {
       uint32_t map[MAX_DYNAMIC_UNIFORM_BUFFERS];
@@ -686,6 +690,11 @@ void panvk_per_arch(nir_lower_descriptors)(
    const struct vk_pipeline_robustness_state *rs, uint32_t set_layout_count,
    struct vk_descriptor_set_layout *const *set_layouts,
    const struct vk_graphics_pipeline_state *state,
+   struct panvk_shader_desc_info *desc_info);
+
+void panvk_per_arch(nir_lower_descriptor_heaps)(
+   nir_shader *nir, struct panvk_device *dev,
+   const struct vk_shader_compile_info *compile_info,
    struct panvk_shader_desc_info *desc_info);
 
 /* This a stripped-down version of panvk_shader for internal shaders that
