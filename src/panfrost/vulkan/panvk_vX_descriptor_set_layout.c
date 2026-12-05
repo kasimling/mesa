@@ -32,8 +32,6 @@
 #include "panvk_macros.h"
 #include "panvk_sampler.h"
 
-#define PANVK_MAX_DESCS_PER_SET (1 << 24)
-
 static bool
 is_texture(VkDescriptorType type)
 {

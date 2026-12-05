@@ -20,6 +20,7 @@
 #include "genxml/gen_macros.h"
 
 #define PANVK_DESCRIPTOR_SIZE         32
+#define PANVK_MAX_DESCS_PER_SET       (1 << 24)
 #define MAX_DYNAMIC_UNIFORM_BUFFERS   16
 #define MAX_DYNAMIC_STORAGE_BUFFERS   8
 #define MAX_PUSH_DESCS                32

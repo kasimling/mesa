@@ -165,6 +165,7 @@ panvk_per_arch(get_physical_device_extensions)(
       .EXT_display_control = true,
 #endif
       .EXT_descriptor_indexing = PAN_ARCH >= 9,
+      .EXT_descriptor_heap = PAN_ARCH >= 9,
       .EXT_dynamic_rendering_unused_attachments = true,
       .EXT_descriptor_buffer = PAN_ARCH >= 9,
       .EXT_extended_dynamic_state = true,
@@ -845,6 +846,11 @@ panvk_per_arch(get_physical_device_features)(
       .descriptorBufferCaptureReplay = false,
       .descriptorBufferPushDescriptors = PAN_ARCH >= 9,
       .descriptorBufferImageLayoutIgnored = PAN_ARCH >= 9,
+
+      /* VK_EXT_descriptor_heap */
+      .descriptorHeap = PAN_ARCH >= 9,
+      .descriptorHeapCaptureReplay = false,
+
    };
 }
 
@@ -1456,6 +1462,29 @@ panvk_per_arch(get_physical_device_properties)(
          PAN_ARCH >= 9 ? UINT32_MAX : 0,
       .descriptorBufferAddressSpaceSize =
          PAN_ARCH >= 9 ? UINT32_MAX : 0,
+
+      /* VK_EXT_descriptor_heap */
+#if PAN_ARCH >= 9
+      .samplerHeapAlignment = PANVK_DESCRIPTOR_SIZE,
+      .resourceHeapAlignment = PANVK_DESCRIPTOR_SIZE,
+      .maxSamplerHeapSize = PANVK_MAX_DESCS_PER_SET * PANVK_DESCRIPTOR_SIZE,
+      .maxResourceHeapSize = PANVK_MAX_DESCS_PER_SET * PANVK_DESCRIPTOR_SIZE,
+      .minSamplerHeapReservedRange = 0,
+      .minSamplerHeapReservedRangeWithEmbedded = 0,
+      .minResourceHeapReservedRange = 0,
+      .samplerDescriptorSize = PANVK_DESCRIPTOR_SIZE,
+      .imageDescriptorSize = PANVK_DESCRIPTOR_SIZE,
+      .bufferDescriptorSize = PANVK_DESCRIPTOR_SIZE,
+      .samplerDescriptorAlignment = PANVK_DESCRIPTOR_SIZE,
+      .imageDescriptorAlignment = PANVK_DESCRIPTOR_SIZE,
+      .bufferDescriptorAlignment = PANVK_DESCRIPTOR_SIZE,
+      .maxPushDataSize = MAX_PUSH_CONSTANTS_SIZE,
+      .imageCaptureReplayOpaqueDataSize = 0,
+      .maxDescriptorHeapEmbeddedSamplers = MAX_PER_SET_SAMPLERS,
+      .samplerYcbcrConversionCount = 2,
+      .sparseDescriptorHeaps = true,
+      .protectedDescriptorHeaps = false,
+#endif
 
    };
 
