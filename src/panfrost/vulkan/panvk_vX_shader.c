@@ -896,6 +896,10 @@ valhall_lower_robust_store_ssbo(struct nir_builder *b,
    if (intr->intrinsic != nir_intrinsic_store_ssbo)
       return false;
 
+   /* TODO: can this be avoided to allow robust non-uniform stores here? */
+   if (!nir_src_is_always_uniform(intr->src[1]))
+      return false;
+
    const VkPipelineRobustnessBufferBehaviorEXT *storage_buffers = data;
 
    b->cursor = nir_before_instr(&intr->instr);
