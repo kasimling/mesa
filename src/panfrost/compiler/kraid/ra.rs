@@ -148,25 +148,6 @@ impl Arena {
         }
     }
 
-    /// Creates a new register arena for blend shaders
-    pub fn new_blend(model: &dyn Model) -> Arena {
-        Arena::new_capped(model, 16)
-    }
-
-    pub fn new_preserving(
-        model: &dyn Model,
-        live_bytes: u32,
-        preserved: u64,
-    ) -> Arena {
-        let lowest: u16 = preserved.trailing_zeros().try_into().unwrap();
-        let cap = lowest.min(model.max_reg_count().into());
-        Arena::new_capped(model, if live_bytes <= 16 * 4 && cap >= 16 {
-            16
-        } else {
-            cap
-        })
-    }
-
     /// Returns the number of bytes used from this arena.  This will be updated
     /// as we allocate and can be queried after RA is complete to know the
     /// final amount we need to report to the driver.
@@ -2926,7 +2907,7 @@ impl Shader<'_> {
         pass!(self.lower_repeated_phi_srcs());
 
         if self.info.stage == ShaderStage::Blend || self.info.preserved_regs != 0 {
-            let live = Liveness::for_shader(self);
+            let live = Liveness::for_function(self.entrypoint(), model);
             let arena = if self.info.stage == ShaderStage::Blend {
                 Arena::new_blend(self.model)
             } else {

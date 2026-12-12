@@ -819,7 +819,7 @@ bifrost_postprocess_nir(nir_shader *nir,
       info->vs.clip_distance_array_size = inputs->clip_distance_array_size;
       NIR_PASS(_, nir, pan_nir_lower_clip_distance_vs,
                inputs->clip_distance_array_size);
-      NIR_PASS(_, nir, pan_nir_lower_vs_inputs, nir);
+      NIR_PASS(_, nir, pan_nir_lower_vs_inputs);
       NIR_PASS(_, nir, pan_nir_lower_vs_outputs, gpu_arch,
                inputs->varying_layout, info->vs.idvs,
                &info->vs.needs_extended_fifo);

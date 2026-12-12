@@ -1756,7 +1756,8 @@ panvk_compile_shader(struct panvk_device *dev,
          if (v == PANVK_VS_VARIANT_SW)
             panvk_nir_lower_compute_vs(nir);
 
-         inputs.clip_distance_array_size = nir->info.clip_distance_array_size;
+         variant_inputs.clip_distance_array_size =
+            nir->info.clip_distance_array_size;
 
          variant->own_bin = true;
 

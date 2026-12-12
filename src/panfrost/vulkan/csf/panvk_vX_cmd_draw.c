@@ -2748,8 +2748,8 @@ get_fs_prolog(struct panvk_cmd_buffer *cmdbuf,
    nir_shader *prolog_nir = pan_nir_build_fs_prolog(prolog_key, nir_options);
 
    struct pan_compile_inputs prolog_inputs = {
-      .gpu_id = phys_dev->kmod.dev->props.gpu_id,
-      .gpu_variant = phys_dev->kmod.dev->props.gpu_variant,
+      .arch = PAN_ARCH,
+      .model = phys_dev->model,
       /* When linked, the main FS emits the ATEST. A standalone prolog needs
        * its own to commit the coverage result. */
       .skip_atest = linked,
@@ -2810,7 +2810,7 @@ link_fs_prolog(struct panvk_cmd_buffer *cmdbuf,
                const struct panvk_shader_variant *fs)
 {
    const struct panvk_shader_variant *vs =
-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
+      panvk_hw_vs_variant(cmdbuf->state.gfx.vs.shader);
 
    if (!vs || vs->info.vs.clip_distance_array_size == 0)
       return 0;
@@ -3155,7 +3155,7 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
                      MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS;
 
    const struct panvk_shader_variant *vs =
-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
+      panvk_hw_vs_variant(cmdbuf->state.gfx.vs.shader);
    bool has_fs_prolog = vs && vs->info.vs.clip_distance_array_size > 0 &&
                            !rs->rasterizer_discard_enable;
 
