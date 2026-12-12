@@ -255,8 +255,6 @@ panlib_expand_tris_indirect(
       panlib_expand_tris_emit(out, t, v0, v1, v2, line_mode__2);
    }
 }
-#endif
-
 
 #elif PAN_ARCH < 9
 

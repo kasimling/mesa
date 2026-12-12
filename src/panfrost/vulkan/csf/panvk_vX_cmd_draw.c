@@ -3583,6 +3583,11 @@ prepare_polygon_mode_expansion(struct panvk_cmd_buffer *cmdbuf,
    if (rs->polygon_mode == VK_POLYGON_MODE_FILL)
       return VK_SUCCESS;
 
+   /* Byte-count indirect draws store a vertex count rather than a draw
+    * command, so they cannot be expanded here. */
+   if (draw_is_byte_count_indirect(draw))
+      return VK_SUCCESS;
+
    const enum mesa_prim prim = vk_topology_to_mesa(ia->primitive_topology);
    if (prim != MESA_PRIM_TRIANGLES &&
        prim != MESA_PRIM_TRIANGLE_STRIP &&
@@ -4448,6 +4453,23 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
    struct mali_primitive_flags_packed flags_override =
       get_tiler_flags_override(draw);
 
+   const bool expanded_indirect = draw->polygon_mode_expansion.dst_cmds != 0;
+   const uint64_t indirect_base = expanded_indirect
+      ? draw->polygon_mode_expansion.dst_cmds
+      : draw->indirect.buffer_dev_addr;
+   const uint32_t indirect_stride = expanded_indirect
+      ? PANLIB_EXPAND_TRIS_INDIRECT_CMD_DW * sizeof(uint32_t)
+      : draw->indirect.stride;
+
+   if (expanded_indirect) {
+      cs_update_vt_ctx(b) {
+         cs_move64_to(b, cs_sr_reg64(b, IDVS, INDEX_BUFFER),
+                      draw->polygon_mode_expansion.dst_ib);
+         cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_BUFFER_SIZE),
+                      PANVK_POLY_ARENA_BYTES - PANVK_POLY_ARENA_PAYLOAD_OFFSET);
+      }
+   }
+
    uint32_t vs_res_table_size =
       panvk_shader_res_table_count(&cmdbuf->state.gfx.vs.desc) *
       pan_size(RESOURCE);
@@ -4499,7 +4521,9 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
    if (patch_faus)
       cs_move64_to(b, vs_fau_addr, cmdbuf->state.gfx.hw_vs.push_uniforms);
 
-   if (draw_is_byte_count_indirect(draw) && PAN_ARCH < 13)
+   if (expanded_indirect)
+      cs_move64_to(b, draw_params_addr, indirect_base);
+   else if (draw_is_byte_count_indirect(draw) && PAN_ARCH < 13)
       cs_move64_to(b, draw_params_addr, vertex_count.gpu);
    else
       cs_move64_to(b, draw_params_addr, draw->indirect.buffer_dev_addr);
@@ -4537,8 +4561,10 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
                          draw_params_addr, 0);
 #endif
          } else {
-            /* Load SR33-37 from indirect buffer. */
-            unsigned reg_mask = draw->index.index_size ? 0b11111 : 0b11011;
+            /* Load SR33-37 from indirect buffer. Expanded draw commands are
+             * always in 5-dword indexed format regardless of the source. */
+            unsigned reg_mask = (draw->index.index_size || expanded_indirect)
+               ? 0b11111 : 0b11011;
             cs_load_to(b, cs_sr_reg_tuple(b, IDVS, INDEX_COUNT, 5),
                        draw_params_addr, reg_mask, 0);
          }
@@ -4616,8 +4642,7 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
 
       cs_add_imm32(b, draw_count, draw_count, -1);
       cs_add_imm32(b, draw_id, draw_id, 1);
-      cs_add_imm64(b, draw_params_addr, draw_params_addr,
-                   draw->indirect.stride);
+      cs_add_imm64(b, draw_params_addr, draw_params_addr, indirect_stride);
 
       if (patch_faus) {
          cs_add_imm64(b, vs_fau_addr, vs_fau_addr,
