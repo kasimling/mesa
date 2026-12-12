@@ -117,6 +117,7 @@ dEQP-VK.rasterization.culling.front_triangle_fan_line,Fail
 dEQP-VK.rasterization.culling.front_triangle_fan_reverse_line,Fail
 dEQP-VK.rasterization.culling.back_triangle_fan_line,Fail
 dEQP-VK.rasterization.culling.back_triangle_fan_reverse_line,Fail
+
 # bad descriptor heap tests that write to NonWritable-decorated variables
 dEQP-VK.binding_model.descriptor_heap.spirv.array_variable_pointers,Crash
 dEQP-VK.binding_model.descriptor_heap.spirv.simple_variable_pointers,Crash
