@@ -608,44 +608,6 @@ get_hw_vs_desc_state(struct panvk_cmd_buffer *cmdbuf)
    }
 }
 
-static bool
-hw_vs_desc_dirty(struct panvk_cmd_buffer *cmdbuf)
-{
-   if (hw_vs_user_dirty(cmdbuf))
-      return true;
-
-   if (!cmdbuf->state.gfx.gs.shader || !cmdbuf->state.gfx.tes.shader)
-      return vs_desc_dirty(cmdbuf);
-
-   return gfx_state_dirty(cmdbuf, DESC_STATE);
-}
-
-static bool
-hw_vs_push_uniforms_dirty(struct panvk_cmd_buffer *cmdbuf)
-{
-   if (hw_vs_user_dirty(cmdbuf))
-      return true;
-
-   if (cmdbuf->state.gfx.gs.shader)
-      return gfx_state_dirty(cmdbuf, GS_PUSH_UNIFORMS);
-   else if (cmdbuf->state.gfx.tes.shader)
-      return gfx_state_dirty(cmdbuf, TES_PUSH_UNIFORMS);
-   else
-      return gfx_state_dirty(cmdbuf, VS_PUSH_UNIFORMS);
-}
-
-static struct panvk_shader_desc_state *
-get_hw_vs_desc_state(struct panvk_cmd_buffer *cmdbuf)
-{
-   if (cmdbuf->state.gfx.gs.shader) {
-      return &cmdbuf->state.gfx.gs.desc;
-   } else if (cmdbuf->state.gfx.tes.shader) {
-      return &cmdbuf->state.gfx.tes.desc;
-   } else {
-      return &cmdbuf->state.gfx.vs.desc;
-   }
-}
-
 static void
 emit_varying_descs(const struct panvk_cmd_buffer *cmdbuf,
                    struct mali_attribute_packed *descs)
@@ -804,6 +766,7 @@ prepare_descs(struct panvk_cmd_buffer *cmdbuf,
    return VK_SUCCESS;
 }
 
+static VkResult
 prepare_poly(struct panvk_cmd_buffer *cmdbuf,
              const struct panvk_draw_info *draw)
 {

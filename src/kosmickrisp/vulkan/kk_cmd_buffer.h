@@ -91,6 +91,9 @@ struct kk_per_draw_data {
    /* Address of geometry param buffer if a GS is used, else 0 */
    uint64_t geometry_params;
 
+   /* Address of geometry per-draw param buffer if a GS is used, else 0 */
+   uint64_t geometry_draw_params;
+
    /* Whether the last vertex of a primitive is its provoking vertex */
    uint32_t provoking_last;
 };

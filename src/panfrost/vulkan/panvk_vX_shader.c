@@ -1737,9 +1737,6 @@ panvk_compile_shader(struct panvk_device *dev,
          if (v == PANVK_VS_VARIANT_SW)
             panvk_nir_lower_compute_vs(nir);
 
-         if (v == PANVK_VS_VARIANT_SW)
-            panvk_nir_lower_compute_vs(nir, variant_inputs.gpu_id);
-
          variant->own_bin = true;
 
          result = panvk_compile_nir(dev, nir, info->internal_flags, &variant_inputs,

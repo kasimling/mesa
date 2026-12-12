@@ -415,6 +415,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_load_vs_outputs_poly:
    case nir_intrinsic_load_vertex_param_buffer_poly:
    case nir_intrinsic_load_geometry_param_buffer_poly:
+   case nir_intrinsic_load_geometry_draw_param_buffer_poly:
    case nir_intrinsic_load_tess_param_buffer_poly:
    case nir_intrinsic_load_stat_query_address_poly:
    case nir_intrinsic_load_frame_arg_pan:

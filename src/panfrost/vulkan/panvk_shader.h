@@ -159,6 +159,9 @@ struct panvk_graphics_sysvals {
       /* Address of geometry param buffer if GS is used, else 0 */
       uint64_t geometry_params;
 
+      /* Address of geometry per-draw param buffer if GS is used, else 0 */
+      uint64_t geometry_draw_params;
+
       /* Pipeline statistics queries. This is a base address with flags. */
       uint64_t pipeline_stats;
       VkQueryPipelineStatisticFlags pipeline_stats_flags;
@@ -613,34 +616,6 @@ static const struct panvk_shader_variant *
 panvk_pre_gs_variant(const struct panvk_shader *shader)
 {
    assert(shader);
-   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
-   return &shader->variants[PANVK_GS_VARIANT_PRE];
-}
-
-static const struct panvk_shader_variant *
-panvk_main_gs_variant(const struct panvk_shader *shader)
-{
-   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
-   return &shader->variants[PANVK_GS_VARIANT_MAIN];
-}
-
-const static struct panvk_shader_variant *
-panvk_count_gs_variant(const struct panvk_shader *shader)
-{
-   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
-   return &shader->variants[PANVK_GS_VARIANT_COUNT];
-}
-
-const static struct panvk_shader_variant *
-panvk_rast_gs_variant(const struct panvk_shader *shader)
-{
-   assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
-   return &shader->variants[PANVK_GS_VARIANT_RAST];
-}
-
-static const struct panvk_shader_variant *
-panvk_pre_gs_variant(const struct panvk_shader *shader)
-{
    assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
    return &shader->variants[PANVK_GS_VARIANT_PRE];
 }

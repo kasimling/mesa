@@ -823,6 +823,8 @@ lower_poly(struct nir_builder *b, nir_intrinsic_instr *intrin, void *data)
       return lower_sysval_to_per_draw(b, intrin, tess_params);
    case nir_intrinsic_load_geometry_param_buffer_poly:
       return lower_sysval_to_per_draw(b, intrin, geometry_params);
+   case nir_intrinsic_load_geometry_draw_param_buffer_poly:
+      return lower_sysval_to_per_draw(b, intrin, geometry_draw_params);
    case nir_intrinsic_load_provoking_last:
       return lower_sysval_to_per_draw(b, intrin, provoking_last);
    case nir_intrinsic_load_index_size_poly:

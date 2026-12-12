@@ -958,10 +958,10 @@ panvk_get_subqueue_stages(struct panvk_device *dev,
     * before advertising GS/XFB unconditionally, to avoid performance
     * regressions.
     */
-    bool may_compute_vs =
-       dev->vk.enabled_features.geometryShader ||
-       dev->vk.enabled_features.transformFeedback ||
-       PANVK_DEBUG(FORCE_PASSTHROUGH_GS);
+   bool may_compute_vs =
+      dev->vk.enabled_features.geometryShader ||
+      dev->vk.enabled_features.transformFeedback ||
+      PANVK_DEBUG(FORCE_PASSTHROUGH_GS);
 
    switch (subqueue) {
    case PANVK_SUBQUEUE_VERTEX_TILER:

@@ -1341,7 +1341,7 @@ kk_gs_in_prim(struct kk_cmd_buffer *cmd)
       cmd->vk.dynamic_graphics_state.ia.primitive_topology);
 }
 
-static uint64_t
+static void
 kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
                           const struct kk_draw_data *draw, bool restart)
 {
@@ -1360,7 +1360,10 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
    const uint32_t wg_size[3] = {KK_POLY_WG_SIZE, 1, 1};
 
    struct poly_geometry_params params;
-   poly_geometry_params_init(&params, mode, wg_size);
+   poly_geometry_params_init(&params, mode);
+
+   struct poly_geometry_draw_params draw_params;
+   poly_geometry_params_init_draw(&draw_params, wg_size);
 
    if (indirect) {
       /* The indirect setup kernel writes the draw and allocates from the
@@ -1368,16 +1371,17 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
       if (shape == POLY_GS_SHAPE_DYNAMIC_INDEXED)
          gfx->gs.index = kk_heap_indices(cmd);
    } else {
-      poly_geometry_params_set_draw(&params, mode, shape, max_indices,
+      poly_geometry_params_set_draw(&draw_params, mode, shape, max_indices,
                                     draw->grid.size.x, draw->grid.size.y);
+      poly_geometry_params_set_single_draw(&params, &draw_params);
 
-      gfx->gs.index_count = params.draw.index_count;
-      gfx->gs.instance_count = params.draw.instance_count;
+      gfx->gs.index_count = draw_params.draw.index_count;
+      gfx->gs.instance_count = draw_params.draw.instance_count;
 
       if (shape == POLY_GS_SHAPE_DYNAMIC_INDEXED) {
          uint32_t size_B = gfx->gs.index_count * sizeof(uint32_t);
-         params.output_index_buffer = kk_pool_alloc(cmd, size_B, 4).gpu;
-         gfx->gs.index.addr = params.output_index_buffer;
+         draw_params.output_index_buffer = kk_pool_alloc(cmd, size_B, 4).gpu;
+         gfx->gs.index.addr = draw_params.output_index_buffer;
          gfx->gs.index.range = size_B;
       }
    }
@@ -1395,7 +1399,10 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
       gfx->gs.index.range = size_B;
    }
 
-   return kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
+   gfx->per_draw_data.geometry_params =
+      kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
+   gfx->per_draw_data.geometry_draw_params =
+      kk_pool_upload(cmd, &draw_params, sizeof(draw_params), 8).gpu;
 }
 
 static void
@@ -2136,8 +2143,7 @@ kk_upload_per_draw_data(struct kk_cmd_buffer *cmd, uint32_t upload_mask,
    }
 
    if (geom) {
-      gfx->per_draw_data.geometry_params =
-         kk_upload_geometry_params(cmd, draw, gs_restart);
+      kk_upload_geometry_params(cmd, draw, gs_restart);
 
       const struct vk_dynamic_graphics_state *dyn =
          &cmd->vk.dynamic_graphics_state;
@@ -2310,6 +2316,7 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
    struct kk_shader *gs = cmd->state.shaders[MESA_SHADER_GEOMETRY];
    uint64_t vertex_params = gfx->per_draw_data.vertex_params;
    uint64_t geometry_params = gfx->per_draw_data.geometry_params;
+   uint64_t geometry_draw_params = gfx->per_draw_data.geometry_draw_params;
    enum poly_gs_shape shape = gs->info.gs.shape;
    struct kk_grid grid_vs, grid_gs;
 
@@ -2330,8 +2337,10 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
       struct libkk_gs_setup_indirect_args args = {
          .index_buffer = draw.index.gpu.addr,
          .draw = draw.grid.addr,
+         .draw_stride = 0,
          .vp = vertex_params,
          .p = geometry_params,
+         .gdp = geometry_draw_params,
          .heap = kk_heap(cmd),
          .vs_outputs = (tes ? tes : vs)->info.outputs_written,
          .prim = mode,
@@ -2350,7 +2359,8 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
       grid_vs = kk_grid_indirect_local(
          vertex_params + offsetof(struct poly_vertex_params, grid));
       grid_gs = kk_grid_indirect_local(
-         geometry_params + offsetof(struct poly_geometry_params, grid));
+         geometry_draw_params +
+         offsetof(struct poly_geometry_draw_params, grid));
    } else {
       grid_vs = grid_gs = kk_grid_2d(draw.grid.size.x, draw.grid.size.y);
       grid_gs.size.x = u_decomposed_prims_for_vertices(mode, draw.grid.size.x);
@@ -2394,8 +2404,9 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
    }
 
    if (kk_grid_is_indirect(draw.grid)) {
-      rast.grid = kk_grid_indirect(geometry_params +
-                                   offsetof(struct poly_geometry_params, draw));
+      rast.grid = kk_grid_indirect(
+         geometry_draw_params +
+         offsetof(struct poly_geometry_draw_params, draw));
    } else {
       rast.grid = kk_grid_3d(gfx->gs.index_count, gfx->gs.instance_count, 0u);
    }
