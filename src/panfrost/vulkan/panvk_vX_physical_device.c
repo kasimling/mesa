@@ -331,7 +331,15 @@ panvk_per_arch(get_physical_device_features)(
       .wideLines = true,
       .largePoints = true,
       .alphaToOne = false,
-      .multiViewport = false,
+      /* No currently exposed stage can write ViewportIndex (we do not
+       * advertise shaderOutputViewportIndex and geometry shaders are
+       * experimental), so the viewport index of every primitive is 0.
+       * Accepting larger arrays is still required by DXVK and matches
+       * the spec default. Per-primitive viewport selection would need
+       * the viewport transform to move into the shader, indexed by the
+       * ViewportIndex output.
+       */
+      .multiViewport = PAN_ARCH >= 10,
       .samplerAnisotropy = true,
       .textureCompressionETC2 = has_texture_compression_etc2(device),
       .textureCompressionASTC_LDR = has_texture_compression_astc_ldr(device),
@@ -1014,7 +1022,7 @@ panvk_per_arch(get_physical_device_properties)(
       .maxDrawIndirectCount = PAN_ARCH >= 10 ? UINT32_MAX : 1,
       .maxSamplerLodBias = (float)INT16_MAX / 256.0f,
       .maxSamplerAnisotropy = 16,
-      .maxViewports = 1,
+      .maxViewports = PAN_ARCH >= 10 ? 16 : 1,
       .maxViewportDimensions = {MAX_FRAMEBUFFER_DIMENSION, MAX_FRAMEBUFFER_DIMENSION},
       .viewportBoundsRange = {-2.0f * MAX_FRAMEBUFFER_DIMENSION, 2.0f * MAX_FRAMEBUFFER_DIMENSION - 1.0f},
       .viewportSubPixelBits = 0,

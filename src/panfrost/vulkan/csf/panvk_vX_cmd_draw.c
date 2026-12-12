@@ -1386,6 +1386,11 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
       &cmdbuf->vk.dynamic_graphics_state.vp.viewports[0];
    const VkRect2D *scissor = &cmdbuf->vk.dynamic_graphics_state.vp.scissors[0];
 
+   /* We only consume viewport/scissor 0. No exposed shader stage can write
+    * ViewportIndex, so the Vulkan default viewport index (0) applies. */
+   if (cmdbuf->vk.dynamic_graphics_state.vp.viewport_count == 0)
+      return;
+
    /* XXX: Switch scissor_array_enable to true and use array based variant
     * for future proofness */
 
@@ -1467,6 +1472,11 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
    const VkViewport *viewport =
       &cmdbuf->vk.dynamic_graphics_state.vp.viewports[0];
    const VkRect2D *scissor = &cmdbuf->vk.dynamic_graphics_state.vp.scissors[0];
+
+   /* We only consume viewport/scissor 0. No exposed shader stage can write
+    * ViewportIndex, so the Vulkan default viewport index (0) applies. */
+   if (cmdbuf->vk.dynamic_graphics_state.vp.viewport_count == 0)
+      return;
 
    if (dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
        dyn_gfx_state_dirty(cmdbuf, VP_SCISSORS)) {
